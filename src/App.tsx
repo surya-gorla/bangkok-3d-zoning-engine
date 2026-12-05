@@ -1,0 +1,460 @@
+import { useEffect, useMemo, useState } from 'react';
+import BangkokMap3D, {
+  type FloorPlate as MapFloorPlate,
+} from './components/BangkokMap3D';
+import {
+  FeasibilitySidebar,
+  type ConceptOption,
+  type DeveloperSummary,
+  type PresetOption,
+  type RuleCheckView,
+  type ScenarioFit,
+} from './components/FeasibilitySidebar';
+import type { RuleProvenance } from './components/RuleProvenanceDrawer';
+import {
+  compileFeasibility,
+  type BuildingType,
+  type ConceptEvaluation,
+  type FeasibilitySnapshot,
+  type LngLat,
+  type RuleEvaluation,
+  type SiteLegalInputs,
+} from './engine';
+import {
+  PRESET_PARCELS,
+  SW38_PLACE_PRESET,
+  type PresetParcel,
+} from './data/presets';
+
+/* -------------------------------------------------------------------------- */
+/* Local site state                                                           */
+/* -------------------------------------------------------------------------- */
+
+interface SiteState {
+  presetId: string;
+  ring: LngLat[];
+  frontage: number[];
+  roadName: string;
+  roadWidthM: number;
+  roadWidthVerified: boolean;
+  cadastralVerified: boolean;
+  roadContinuityVerified: boolean | null;
+  fireCorridorWidthM: number | null;
+  permeableFireSurface: boolean;
+  applyFullFrontStrip12m: boolean;
+  buildingType: BuildingType;
+  /** Monotonic revision -> deterministic `evalId` counter. */
+  revision: number;
+}
+
+function siteFromPreset(preset: PresetParcel, revision: number): SiteState {
+  return {
+    presetId: preset.id,
+    ring: preset.ring.map((point): LngLat => [point[0], point[1]]),
+    frontage: [...preset.frontageEdgeIndices],
+    roadName: preset.roadName,
+    roadWidthM: preset.defaultRoadWidthM,
+    roadWidthVerified: preset.roadWidthVerified,
+    cadastralVerified: preset.cadastralVerified,
+    roadContinuityVerified: null,
+    fireCorridorWidthM: null,
+    permeableFireSurface: true,
+    applyFullFrontStrip12m: true,
+    buildingType: 'condo',
+    revision,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Compiler-output -> view-model mapping (no legal math here)                  */
+/* -------------------------------------------------------------------------- */
+
+const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+
+type PlayKey = 'playA' | 'playB' | 'playC';
+
+function playKeyForConceptId(conceptId: string): PlayKey {
+  const id = conceptId.toLowerCase();
+  if (id.includes('tower')) return 'playA';
+  if (id.includes('low')) return 'playB';
+  return 'playC';
+}
+
+function pickDefaultConcept(snapshot: FeasibilitySnapshot, roadWidthM: number): string {
+  const playA = snapshot.concepts.playA;
+  const playB = snapshot.concepts.playB;
+  const playC = snapshot.concepts.playC;
+
+  // A narrow (< 10 m) road makes the MR 33 tower play legally untenable.
+  const towerBlocked = roadWidthM < 10 && playA.overallVerdict === 'VIOLATED';
+
+  const candidates = [playA, playB, playC].filter(
+    (evaluation) =>
+      evaluation.concept.viable &&
+      evaluation.concept.floorCount > 0 &&
+      evaluation.overallVerdict !== 'VIOLATED' &&
+      (!towerBlocked || evaluation !== playA),
+  );
+  candidates.sort(
+    (a, b) => b.concept.ledger.modeledFarAreaSqm - a.concept.ledger.modeledFarAreaSqm,
+  );
+
+  const best = candidates[0];
+  if (best) return best.concept.id;
+  return playB.concept.id;
+}
+
+function scenarioFitFor(evaluation: ConceptEvaluation): ScenarioFit {
+  if (!evaluation.concept.viable || evaluation.concept.floorCount <= 0) return 'UNVIABLE';
+  if (evaluation.scenarioVerdict === 'VIOLATED') return 'BLOCKED';
+  return 'FITS';
+}
+
+function toConceptOption(
+  evaluation: ConceptEvaluation,
+  evidenceStatus: ConceptOption['evidenceStatus'],
+): ConceptOption {
+  return {
+    id: evaluation.concept.id,
+    name: evaluation.concept.name,
+    strategyTag: evaluation.concept.strategyTag,
+    floorCount: evaluation.concept.floorCount,
+    heightM: evaluation.concept.totalHeightM,
+    gfaSqm: evaluation.concept.ledger.modeledFarAreaSqm,
+    verdict: evaluation.overallVerdict,
+    scenarioFit: scenarioFitFor(evaluation),
+    evidenceStatus,
+  };
+}
+
+function buildSummary(evaluation: ConceptEvaluation): DeveloperSummary {
+  const { concept, rules, overallVerdict } = evaluation;
+  const ledger = concept.ledger;
+  const violated = rules.filter((rule) => rule.verdict === 'VIOLATED');
+  const indeterminate = rules.filter((rule) => rule.verdict === 'INDETERMINATE');
+  const binding = rules.filter(
+    (rule) => rule.bindingStatus === 'BINDING' || rule.bindingStatus === 'TIED_BINDING',
+  );
+
+  let headline: string;
+  if (!concept.viable) {
+    headline = `Not buildable: ${concept.unviableReason ?? 'no viable massing under the caps'}.`;
+  } else if (overallVerdict === 'VIOLATED') {
+    headline = `Deal risk: ${violated
+      .slice(0, 2)
+      .map((rule) => rule.name)
+      .join(' · ')} violated.`;
+  } else if (overallVerdict === 'INDETERMINATE') {
+    headline = `Conditional: ${indeterminate
+      .slice(0, 2)
+      .map((rule) => rule.name)
+      .join(' · ')} need primary-source confirmation.`;
+  } else {
+    headline = `Feasible: ${concept.floorCount} floors · ${numberFormat.format(
+      ledger.modeledFarAreaSqm,
+    )} m² GFA within all checked caps.`;
+  }
+
+  const summary: DeveloperSummary = {
+    overallVerdict,
+    headline,
+    ledger: {
+      plotAreaSqm: ledger.plotAreaSqm,
+      plotAreaSqWah: ledger.plotAreaSqWah,
+      statutoryFar:
+        ledger.statutoryMaxFarAreaSqm !== null && ledger.plotAreaSqm > 0
+          ? ledger.statutoryMaxFarAreaSqm / ledger.plotAreaSqm
+          : null,
+      modeledFarGfaSqm: ledger.modeledFarAreaSqm,
+      sellableAreaSqm: ledger.estimatedSellableAreaSqm,
+      sellableIsAssumption: true,
+      openSpaceSqm: ledger.groundOpenSpaceSqm,
+      openSpacePctOfPlot: ledger.groundOpenSpaceRatioPct,
+      openSpacePctOfGfa: ledger.osrAgainstFarPct,
+    },
+  };
+
+  const bindingLabel = binding
+    .slice(0, 2)
+    .map((rule) => rule.name)
+    .join(' · ');
+  if (bindingLabel.length > 0) summary.bindingConstraintLabel = bindingLabel;
+  return summary;
+}
+
+function toRuleCheckView(rule: RuleEvaluation): RuleCheckView {
+  const provenance: RuleProvenance = {
+    ruleId: rule.id,
+    instrument: rule.instrument,
+    clause: rule.clause,
+    evidenceStatus: rule.evidenceStatus,
+    verdict: rule.verdict,
+    bindingStatus: rule.bindingStatus,
+    thaiExcerpt: rule.thaiExcerpt,
+    englishGloss: rule.englishGloss,
+    comparator: rule.comparatorText,
+    actual: rule.actualValueText,
+    required: rule.requiredValueText,
+    explanation: rule.explanation,
+    gazetteUrl: rule.url,
+  };
+  return {
+    id: rule.id,
+    label: rule.name,
+    clause: rule.clause,
+    verdict: rule.verdict,
+    binding: rule.bindingStatus === 'BINDING' || rule.bindingStatus === 'TIED_BINDING',
+    actual: rule.actualValueText,
+    required: rule.requiredValueText,
+    provenance,
+  };
+}
+
+function toFloorPlates(evaluation: ConceptEvaluation): MapFloorPlate[] {
+  return evaluation.concept.floors.map((floor) => ({
+    floorIndex: floor.floorIndex,
+    zBase: floor.zBase,
+    floorHeight: floor.floorHeight,
+    polygon: floor.polygon,
+    kind: floor.kind,
+  }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* App                                                                        */
+/* -------------------------------------------------------------------------- */
+
+export default function App() {
+  const [site, setSite] = useState<SiteState>(() => siteFromPreset(SW38_PLACE_PRESET, 1));
+  const [drawMode, setDrawMode] = useState(false);
+  const [activeConceptId, setActiveConceptId] = useState('play-a-tower');
+  /** True after Draw Mode commits a brand-new ring, until the user dismisses it. */
+  const [frontageNotice, setFrontageNotice] = useState(false);
+  /** Bumped only on preset switches so the map recenters without remounting on edits. */
+  const [mapRevision, setMapRevision] = useState(0);
+
+  const inputs = useMemo<SiteLegalInputs>(
+    () => ({
+      parcelWgs84: site.ring,
+      frontageEdgeIndices: site.frontage,
+      roadName: site.roadName,
+      roadWidthM: site.roadWidthM,
+      roadWidthVerified: site.roadWidthVerified,
+      roadContinuityVerified: site.roadContinuityVerified,
+      fireCorridorWidthM: site.fireCorridorWidthM,
+      cadastralVerified: site.cadastralVerified,
+      permeableFireSurface: site.permeableFireSurface,
+      applyFullFrontStrip12m: site.applyFullFrontStrip12m,
+      buildingType: site.buildingType,
+      zoneCode: 'ย.9',
+    }),
+    [site],
+  );
+
+  const snapshot = useMemo(
+    () => compileFeasibility(inputs, site.revision),
+    [inputs, site.revision],
+  );
+
+  useEffect(() => {
+    setActiveConceptId(pickDefaultConcept(snapshot, site.roadWidthM));
+  }, [snapshot, site.roadWidthM]);
+
+  const activePlayKey = playKeyForConceptId(activeConceptId);
+  const activeEvaluation = snapshot.concepts[activePlayKey];
+  const legalEvidenceStatus: ConceptOption['evidenceStatus'] =
+    site.roadWidthVerified && site.cadastralVerified ? 'VERIFIED' : 'INDETERMINATE';
+
+  const presetOptions = useMemo<PresetOption[]>(() => {
+    const options: PresetOption[] = PRESET_PARCELS.map((preset) => ({
+      id: preset.id,
+      name: preset.name,
+      meta: `${preset.subzoneCode} · ${preset.defaultRoadWidthM.toFixed(1)} m`,
+    }));
+    if (site.presetId === 'custom') {
+      options.push({
+        id: 'custom',
+        name: 'Custom parcel (edited / drawn)',
+        meta: 'Unverified geometry',
+      });
+    }
+    return options;
+  }, [site.presetId]);
+
+  const conceptOptions = useMemo(
+    () => [
+      toConceptOption(snapshot.concepts.playA, legalEvidenceStatus),
+      toConceptOption(snapshot.concepts.playB, legalEvidenceStatus),
+      toConceptOption(snapshot.concepts.playC, legalEvidenceStatus),
+    ],
+    [snapshot, legalEvidenceStatus],
+  );
+  const summary = useMemo(() => buildSummary(activeEvaluation), [activeEvaluation]);
+  const ruleViews = useMemo(
+    () => activeEvaluation.rules.map(toRuleCheckView),
+    [activeEvaluation],
+  );
+  const floorPlates = useMemo(() => toFloorPlates(activeEvaluation), [activeEvaluation]);
+  const envelopeSlices = useMemo(
+    () => snapshot.envelopes[activePlayKey].slices,
+    [snapshot, activePlayKey],
+  );
+
+  /* ----------------------------- Handlers -------------------------------- */
+
+  const applyPreset = (preset: PresetParcel) => {
+    setDrawMode(false);
+    setFrontageNotice(false);
+    setSite((previous) => siteFromPreset(preset, previous.revision + 1));
+    setMapRevision((value) => value + 1);
+  };
+
+  const handleSelectPreset = (presetId: string) => {
+    const preset = PRESET_PARCELS.find((candidate) => candidate.id === presetId);
+    if (preset) applyPreset(preset);
+  };
+
+  const handleResetParcel = () => {
+    const preset =
+      PRESET_PARCELS.find((candidate) => candidate.id === site.presetId) ?? SW38_PLACE_PRESET;
+    applyPreset(preset);
+  };
+
+  const handleParcelChange = (ring: LngLat[]) => {
+    if (drawMode) {
+      setDrawMode(false);
+      setFrontageNotice(true);
+      setSite((previous) => ({
+        ...previous,
+        ring,
+        frontage: [],
+        presetId: 'custom',
+        cadastralVerified: false,
+        revision: previous.revision + 1,
+      }));
+      return;
+    }
+    setSite((previous) => ({
+      ...previous,
+      ring,
+      frontage: previous.frontage.filter((index) => index < ring.length),
+      presetId: 'custom',
+      revision: previous.revision + 1,
+    }));
+  };
+
+  const handleToggleFrontageEdge = (edgeIndex: number) => {
+    setFrontageNotice(false);
+    setSite((previous) => {
+      const exists = previous.frontage.includes(edgeIndex);
+      const frontage = exists
+        ? previous.frontage.filter((index) => index !== edgeIndex)
+        : [...previous.frontage, edgeIndex].sort((a, b) => a - b);
+      return {
+        ...previous,
+        frontage,
+        presetId: 'custom',
+        revision: previous.revision + 1,
+      };
+    });
+  };
+
+  const handleToggleDrawMode = () => setDrawMode((value) => !value);
+
+  const handleBuildingTypeChange = (buildingType: BuildingType) => {
+    setSite((previous) => ({
+      ...previous,
+      buildingType,
+      revision: previous.revision + 1,
+    }));
+  };
+
+  const handleRoadWidthChange = (roadWidthM: number) => {
+    setSite((previous) => ({
+      ...previous,
+      roadWidthM,
+      // An interactive road-width assumption can never remain a verified ROW.
+      roadWidthVerified: false,
+      revision: previous.revision + 1,
+    }));
+  };
+
+  const handleRoadWidthVerifiedChange = (roadWidthVerified: boolean) => {
+    setSite((previous) => ({
+      ...previous,
+      roadWidthVerified,
+      revision: previous.revision + 1,
+    }));
+  };
+
+  const handlePermeableFireSurfaceChange = (permeableFireSurface: boolean) => {
+    setSite((previous) => ({
+      ...previous,
+      permeableFireSurface,
+      revision: previous.revision + 1,
+    }));
+  };
+
+  const handleApplyFullFrontStrip12mChange = (applyFullFrontStrip12m: boolean) => {
+    setSite((previous) => ({
+      ...previous,
+      applyFullFrontStrip12m,
+      revision: previous.revision + 1,
+    }));
+  };
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-slate-100">
+      <div className="w-[420px] shrink-0 overflow-y-auto border-r border-slate-200 bg-white">
+        <FeasibilitySidebar
+          presets={presetOptions}
+          activePresetId={site.presetId}
+          onSelectPreset={handleSelectPreset}
+          drawMode={drawMode}
+          onToggleDrawMode={handleToggleDrawMode}
+          onResetParcel={handleResetParcel}
+          buildingType={site.buildingType}
+          onBuildingTypeChange={handleBuildingTypeChange}
+          roadWidthM={site.roadWidthM}
+          onRoadWidthChange={handleRoadWidthChange}
+          roadWidthVerified={site.roadWidthVerified}
+          onRoadWidthVerifiedChange={handleRoadWidthVerifiedChange}
+          permeableFireSurface={site.permeableFireSurface}
+          onPermeableFireSurfaceChange={handlePermeableFireSurfaceChange}
+          applyFullFrontStrip12m={site.applyFullFrontStrip12m}
+          onApplyFullFrontStrip12mChange={handleApplyFullFrontStrip12mChange}
+          summary={summary}
+          concepts={conceptOptions}
+          fittingConceptCount={snapshot.fittingScenarioPlayIds.length}
+          frontageNotice={frontageNotice}
+          onDismissFrontageNotice={() => setFrontageNotice(false)}
+          activeConceptId={activeConceptId}
+          onSelectConcept={setActiveConceptId}
+          rules={ruleViews}
+          evalId={snapshot.evalId}
+          activeLawLabel={snapshot.activePlanLabel}
+        />
+      </div>
+
+      <div className="relative flex-1">
+        <BangkokMap3D
+          key={`map-${mapRevision}`}
+          center={snapshot.origin}
+          origin={snapshot.origin}
+          evalId={snapshot.evalId}
+          parcelRing={site.ring}
+          frontageEdgeIndices={site.frontage}
+          drawMode={drawMode}
+          envelopeSlices={envelopeSlices}
+          floorPlates={floorPlates}
+          onParcelChange={handleParcelChange}
+          onToggleFrontageEdge={handleToggleFrontageEdge}
+        />
+
+        <div className="pointer-events-none absolute right-4 top-4 z-10 rounded-full border border-slate-200/80 bg-white/90 px-4 py-2 text-[11px] font-medium text-slate-600 shadow-sm backdrop-blur">
+          Drag vertices • Click edge = road frontage • Draw any plot
+        </div>
+      </div>
+    </div>
+  );
+}
