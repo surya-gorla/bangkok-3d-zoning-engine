@@ -80,20 +80,18 @@ function playKeyForConceptId(conceptId: string): PlayKey {
   return 'playC';
 }
 
-function pickDefaultConcept(snapshot: FeasibilitySnapshot, roadWidthM: number): string {
+function pickDefaultConcept(snapshot: FeasibilitySnapshot): string {
   const playA = snapshot.concepts.playA;
   const playB = snapshot.concepts.playB;
   const playC = snapshot.concepts.playC;
 
-  // A narrow (< 10 m) road makes the MR 33 tower play legally untenable.
-  const towerBlocked = roadWidthM < 10 && playA.overallVerdict === 'VIOLATED';
-
+  // Prefer the highest-yield concept that genuinely fits the stated scenario
+  // (never open on a scenario-blocked tower when fitting low-rise plays exist).
   const candidates = [playA, playB, playC].filter(
     (evaluation) =>
       evaluation.concept.viable &&
       evaluation.concept.floorCount > 0 &&
-      evaluation.overallVerdict !== 'VIOLATED' &&
-      (!towerBlocked || evaluation !== playA),
+      evaluation.scenarioVerdict !== 'VIOLATED',
   );
   candidates.sort(
     (a, b) => b.concept.ledger.modeledFarAreaSqm - a.concept.ledger.modeledFarAreaSqm,
@@ -257,8 +255,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    setActiveConceptId(pickDefaultConcept(snapshot, site.roadWidthM));
-  }, [snapshot, site.roadWidthM]);
+    setActiveConceptId(pickDefaultConcept(snapshot));
+  }, [snapshot]);
 
   const activePlayKey = playKeyForConceptId(activeConceptId);
   const activeEvaluation = snapshot.concepts[activePlayKey];
@@ -404,8 +402,8 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-100">
-      <div className="w-[420px] shrink-0 overflow-y-auto border-r border-slate-200 bg-white">
+    <div className="flex min-h-screen w-screen flex-col bg-[#f0f2f5] lg:h-screen lg:flex-row lg:overflow-hidden">
+      <div className="order-2 w-full bg-[#f0f2f5] lg:order-1 lg:h-full lg:w-[396px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-[#dddddd]">
         <FeasibilitySidebar
           presets={presetOptions}
           activePresetId={site.presetId}
@@ -436,7 +434,7 @@ export default function App() {
         />
       </div>
 
-      <div className="relative flex-1">
+      <div className="relative order-1 h-[44vh] min-h-[300px] w-full shrink-0 border-b border-[#dddddd] lg:order-2 lg:h-full lg:flex-1 lg:border-b-0">
         <BangkokMap3D
           key={`map-${mapRevision}`}
           center={snapshot.origin}
@@ -447,13 +445,12 @@ export default function App() {
           drawMode={drawMode}
           envelopeSlices={envelopeSlices}
           floorPlates={floorPlates}
+          activeConceptName={activeEvaluation.concept.name}
+          activeConceptHeightM={activeEvaluation.concept.totalHeightM}
+          activeConceptFloors={activeEvaluation.concept.floorCount}
           onParcelChange={handleParcelChange}
           onToggleFrontageEdge={handleToggleFrontageEdge}
         />
-
-        <div className="pointer-events-none absolute right-4 top-4 z-10 rounded-full border border-slate-200/80 bg-white/90 px-4 py-2 text-[11px] font-medium text-slate-600 shadow-sm backdrop-blur">
-          Drag vertices • Click edge = road frontage • Draw any plot
-        </div>
       </div>
     </div>
   );

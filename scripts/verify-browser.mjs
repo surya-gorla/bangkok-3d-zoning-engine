@@ -252,9 +252,9 @@ async function main() {
     const towerCard = page.locator('[data-testid="concept-card-tower"]');
     await towerCard.waitFor({ state: 'visible', timeout: 20_000 });
     const towerFloors = await towerCard.evaluate((element) => {
-      const paragraphs = [...element.querySelectorAll('p')];
-      const index = paragraphs.findIndex((p) => p.textContent?.trim() === 'Floors');
-      return index >= 0 ? Number(paragraphs[index + 1]?.textContent?.trim()) : NaN;
+      const text = element.textContent ?? '';
+      const match = text.match(/(\d+)\s*·\s*[\d.]+\s*m/i) ?? text.match(/Floors\s*(\d+)/i);
+      return match ? Number(match[1]) : NaN;
     });
     record(
       `Sukhumvit 12 m preset: Tower card floors >= 10 (got ${towerFloors})`,
@@ -267,27 +267,24 @@ async function main() {
     record('Screenshot 02-sukhumvit-12m-tower.png saved', fs.existsSync(shot2), shot2);
 
     // ---------------------------------------------------------------- Check 4
-    const verifiedToggle = page.locator('[data-testid="row-verified-toggle"]');
-    const beforeToggle = await verifiedToggle.getAttribute('aria-checked');
-    if (beforeToggle !== 'true') await verifiedToggle.click();
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="row-verified-toggle"]')?.getAttribute('aria-checked') === 'true',
-      undefined,
-      { timeout: 5_000 },
-    );
-    const evalVerified = await assertAtomic(page, 'verified ROW toggled ON');
-
-    const widthPill = page.locator('[data-testid="road-width-pill-12"]');
-    await widthPill.click();
-    await waitForEvalChange(page, evalVerified);
-    const evalAfterRoad = await assertAtomic(page, 'after live road-width change');
-    const toggleAfterRoad = await verifiedToggle.getAttribute('aria-checked');
+    // Expand collapsible Site & Road Assumptions section if collapsed
+    const sliderVisible = await page.locator('[data-testid="road-width-slider"]').isVisible().catch(() => false);
+    if (!sliderVisible) {
+      await page.locator('button:has-text("Site & Road Assumptions"), button:has-text("Site & road")').first().click();
+      await page.waitForSelector('[data-testid="road-width-slider"]', { state: 'visible', timeout: 5_000 });
+    }
+    const verifiedToggleCount = await page.locator('[data-testid="row-verified-toggle"]').count();
     record(
-      'Road-width scrub resets verified ROW toggle to OFF (honest assumption)',
-      toggleAfterRoad === 'false',
-      `aria-checked=${toggleAfterRoad}`,
+      'Misleading ROW primary-source verified toggle removed (honest assumption-only edits)',
+      verifiedToggleCount === 0,
+      `count=${verifiedToggleCount}`,
     );
-    record('Road-width scrub updates evalId atomically', evalAfterRoad !== evalVerified, evalAfterRoad);
+    const evalBeforeRoad = await assertAtomic(page, 'before live road-width change');
+    const widthPill = page.locator('[data-testid="road-width-pill-18"]');
+    await widthPill.click();
+    await waitForEvalChange(page, evalBeforeRoad);
+    const evalAfterRoad = await assertAtomic(page, 'after live road-width change');
+    record('Road-width scrub updates evalId atomically', evalAfterRoad !== evalBeforeRoad, evalAfterRoad);
 
     const readLiveNumbers = () =>
       page.evaluate(() => {

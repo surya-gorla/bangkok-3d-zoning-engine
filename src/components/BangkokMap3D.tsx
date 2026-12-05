@@ -34,6 +34,12 @@ export interface BangkokMap3DProps {
   drawMode?: boolean;
   envelopeSlices?: EnvelopeSlice[];
   floorPlates?: FloorPlate[];
+  /** Human-readable name of the active concept, e.g. "< 23 m Low-Rise". */
+  activeConceptName?: string;
+  /** Governing height of the active concept in metres, e.g. 21.0. */
+  activeConceptHeightM?: number;
+  /** Storey count of the active concept, e.g. 7. */
+  activeConceptFloors?: number;
   showEnvelope?: boolean;
   showMassing?: boolean;
   showSurroundingBuildings?: boolean;
@@ -636,34 +642,85 @@ function rebuildParcelMarkers(
   });
 }
 
+const FROSTED_GLASS = 'rgba(255, 255, 255, 0.92)';
+const HAIRLINE = '1px solid rgba(0, 0, 0, 0.08)';
+const INK = '#222222';
+const MUTED_INK = '#555555';
+
 const panelStyle: React.CSSProperties = {
   position: 'absolute',
-  top: 12,
-  left: 12,
+  top: 10,
+  left: 10,
   zIndex: 5,
   display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  padding: 10,
-  borderRadius: 10,
-  background: 'rgba(15, 23, 42, 0.86)',
-  color: '#e2e8f0',
-  font: '500 12px/1.35 system-ui, sans-serif',
-  boxShadow: '0 8px 24px rgba(2, 6, 23, 0.35)',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 4,
+  maxWidth: 'calc(100% - 96px)',
+  padding: '5px 6px',
+  borderRadius: 8,
+  background: FROSTED_GLASS,
+  border: HAIRLINE,
+  color: INK,
+  font: '500 11px/1.2 system-ui, sans-serif',
+  boxShadow: '0 1px 2px rgba(0,0,0,0.04), 0 2px 6px rgba(0,0,0,0.04)',
   backdropFilter: 'blur(8px)',
+  WebkitBackdropFilter: 'blur(8px)',
 };
 
 const buttonStyle: React.CSSProperties = {
-  padding: '6px 9px',
-  borderRadius: 7,
-  border: '1px solid rgba(148, 163, 184, 0.35)',
-  background: 'rgba(30, 41, 59, 0.9)',
-  color: '#e2e8f0',
-  fontSize: 12,
+  padding: '3px 7px',
+  borderRadius: 6,
+  border: HAIRLINE,
+  background: 'rgba(255, 255, 255, 0.72)',
+  color: INK,
+  fontSize: 11,
   fontWeight: 600,
+  lineHeight: 1.3,
   cursor: 'pointer',
-  textAlign: 'left',
+  whiteSpace: 'nowrap',
 };
+
+const pillStyle = (active: boolean): React.CSSProperties => ({
+  padding: '3px 7px',
+  borderRadius: 9999,
+  border: active ? '1px solid rgba(2, 132, 199, 0.35)' : HAIRLINE,
+  background: active ? 'rgba(2, 132, 199, 0.10)' : 'rgba(255, 255, 255, 0.6)',
+  color: active ? '#0369a1' : MUTED_INK,
+  fontSize: 10,
+  fontWeight: 600,
+  lineHeight: 1.3,
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+});
+
+const legendStyle: React.CSSProperties = {
+  position: 'absolute',
+  left: 10,
+  bottom: 10,
+  zIndex: 5,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 4,
+  padding: '6px 10px',
+  borderRadius: 8,
+  background: FROSTED_GLASS,
+  border: HAIRLINE,
+  color: INK,
+  font: '500 11px/1.25 system-ui, sans-serif',
+  boxShadow: '0 1px 2px rgba(0,0,0,0.04), 0 2px 6px rgba(0,0,0,0.04)',
+  backdropFilter: 'blur(8px)',
+  WebkitBackdropFilter: 'blur(8px)',
+  pointerEvents: 'none',
+  maxWidth: 'calc(100% - 20px)',
+};
+
+const LEGEND_ITEMS: { color: string; label: string }[] = [
+  { color: '#22d3ee', label: 'Parcel' },
+  { color: '#f59e0b', label: 'Frontage' },
+  { color: '#38bdf8', label: 'Envelope' },
+  { color: '#0284c7', label: 'Floor Slabs' },
+];
 
 export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Element {
   const {
@@ -675,6 +732,9 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     drawMode = false,
     envelopeSlices,
     floorPlates,
+    activeConceptName,
+    activeConceptHeightM,
+    activeConceptFloors,
     showEnvelope = true,
     showMassing = true,
     showSurroundingBuildings = true,
@@ -738,6 +798,13 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
 
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
+
+    // Keep the WebGL drawing buffer in sync with responsive layout changes so
+    // pointer picking and vertex dragging stay aligned with the rendered scene.
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+    });
+    resizeObserver.observe(container);
 
     const onStyleLoad = (): void => {
       styleReady = true;
@@ -827,6 +894,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
 
     return () => {
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      resizeObserver.disconnect();
       map.off('style.load', onStyleLoad);
       markersRef.current.forEach((marker) => marker.remove());
       markersRef.current = [];
@@ -1021,41 +1089,39 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       <div ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
 
       <div style={panelStyle} data-testid="viewport-controls">
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button type="button" style={buttonStyle} onClick={resetToParcel}>
-            Reset to Parcel
-          </button>
-          <button type="button" style={buttonStyle} onClick={topDown}>
-            Top-Down 2D
-          </button>
-          <button type="button" style={buttonStyle} onClick={isometric}>
-            Isometric 3D
-          </button>
-        </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
-            type="checkbox"
-            checked={envelopeVisible}
-            onChange={(event) => setEnvelopeVisible(event.target.checked)}
-          />
-          Envelope Shell
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
-            type="checkbox"
-            checked={massingVisible}
-            onChange={(event) => setMassingVisible(event.target.checked)}
-          />
-          Concept Massing
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
-            type="checkbox"
-            checked={buildingsVisible}
-            onChange={(event) => setBuildingsVisible(event.target.checked)}
-          />
-          Surrounding 3D Buildings
-        </label>
+        <button type="button" style={buttonStyle} onClick={resetToParcel}>
+          Reset
+        </button>
+        <button type="button" style={buttonStyle} onClick={topDown}>
+          2D
+        </button>
+        <button type="button" style={buttonStyle} onClick={isometric}>
+          3D
+        </button>
+        <button
+          type="button"
+          aria-pressed={envelopeVisible}
+          style={pillStyle(envelopeVisible)}
+          onClick={() => setEnvelopeVisible((value) => !value)}
+        >
+          Envelope
+        </button>
+        <button
+          type="button"
+          aria-pressed={massingVisible}
+          style={pillStyle(massingVisible)}
+          onClick={() => setMassingVisible((value) => !value)}
+        >
+          Massing
+        </button>
+        <button
+          type="button"
+          aria-pressed={buildingsVisible}
+          style={pillStyle(buildingsVisible)}
+          onClick={() => setBuildingsVisible((value) => !value)}
+        >
+          3D Context
+        </button>
       </div>
 
       {drawMode ? (
@@ -1063,8 +1129,11 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
           style={{
             ...panelStyle,
             top: 'auto',
-            bottom: 44,
-            left: 12,
+            bottom: 78,
+            left: 10,
+            flexDirection: 'column',
+            alignItems: 'flex-start',
+            gap: 6,
             maxWidth: 320,
             background: 'rgba(124, 45, 18, 0.9)',
           }}
@@ -1092,23 +1161,64 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         </div>
       ) : null}
 
-      <div
-        data-testid="viewport-eval-id"
-        style={{
-          position: 'absolute',
-          left: 10,
-          bottom: 10,
-          zIndex: 5,
-          padding: '4px 8px',
-          borderRadius: 6,
-          background: 'rgba(15, 23, 42, 0.78)',
-          color: '#bae6fd',
-          font: '500 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace',
-          letterSpacing: '0.02em',
-          pointerEvents: 'none',
-        }}
-      >
-        evalId: {evalId}
+      <div style={legendStyle} data-testid="viewport-legend">
+        {activeConceptName ? (
+          <div
+            style={{
+              color: INK,
+              fontSize: 11,
+              fontWeight: 600,
+              fontVariantNumeric: 'tabular-nums',
+              letterSpacing: '0.01em',
+            }}
+          >
+            {activeConceptName}
+            {typeof activeConceptFloors === 'number' ? ` · ${activeConceptFloors}F` : ''}
+            {typeof activeConceptHeightM === 'number'
+              ? ` · ${activeConceptHeightM.toFixed(1)} m`
+              : ''}
+          </div>
+        ) : null}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            color: MUTED_INK,
+            fontSize: 11,
+          }}
+        >
+          {LEGEND_ITEMS.map((item) => (
+            <span
+              key={item.label}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 2,
+                  background: item.color,
+                  display: 'inline-block',
+                }}
+              />
+              {item.label}
+            </span>
+          ))}
+        </div>
+        <span
+          data-testid="viewport-eval-id"
+          style={{
+            color: MUTED_INK,
+            opacity: 0.65,
+            font: '400 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace',
+            letterSpacing: '0.02em',
+          }}
+        >
+          {evalId}
+        </span>
       </div>
     </div>
   );

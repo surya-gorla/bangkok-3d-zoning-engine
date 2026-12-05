@@ -1,14 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import {
   Building2,
+  ChevronDown,
   ChevronRight,
   Droplets,
-  Layers3,
   Map as MapIcon,
   PencilRuler,
   RotateCcw,
   Ruler,
-  ShieldCheck,
 } from 'lucide-react';
 import type { BindingStatus, Verdict } from '../engine/types';
 import { RuleProvenanceDrawer, type RuleProvenance } from './RuleProvenanceDrawer';
@@ -86,8 +85,12 @@ export interface SidebarProps {
   onBuildingTypeChange: (buildingType: BuildingType) => void;
   roadWidthM: number;
   onRoadWidthChange: (roadWidthM: number) => void;
-  roadWidthVerified: boolean;
-  onRoadWidthVerifiedChange: (verified: boolean) => void;
+  /** Retained for backwards compatibility with existing callers. */
+  roadWidthVerified?: boolean;
+  /** Retained for backwards compatibility with existing callers. */
+  onRoadWidthVerifiedChange?: (verified: boolean) => void;
+  /** Preferred optional name for the road-width evidence handler. */
+  onToggleRoadWidthVerified?: (verified: boolean) => void;
   permeableFireSurface: boolean;
   onPermeableFireSurfaceChange: (permeable: boolean) => void;
   applyFullFrontStrip12m: boolean;
@@ -110,36 +113,38 @@ export interface SidebarProps {
 /* Presentation helpers                                                       */
 /* -------------------------------------------------------------------------- */
 
-const DEFAULT_ACTIVE_LAW =
-  'Active Law: Bangkok Comprehensive Plan B.E. 2556 (4th Revision Draft Excluded)';
-
 const ROAD_WIDTH_THRESHOLDS: readonly number[] = [6, 6.5, 10, 12, 18, 20];
 
-const verdictBadge: Record<Verdict, string> = {
+const verdictPill: Record<Verdict, string> = {
   SATISFIED: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   VIOLATED: 'border-rose-200 bg-rose-50 text-rose-700',
   INDETERMINATE: 'border-amber-200 bg-amber-50 text-amber-700',
-  NOT_APPLICABLE: 'border-slate-200 bg-slate-100 text-slate-600',
-};
-
-const verdictDot: Record<Verdict, string> = {
-  SATISFIED: 'bg-emerald-500',
-  VIOLATED: 'bg-rose-500',
-  INDETERMINATE: 'bg-amber-500',
-  NOT_APPLICABLE: 'bg-slate-400',
+  NOT_APPLICABLE: 'border-[#dddddd] bg-[#f7f8fa] text-[#6a6a6a]',
 };
 
 const verdictLabel: Record<Verdict, string> = {
   SATISFIED: 'Satisfied',
   VIOLATED: 'Violated',
   INDETERMINATE: 'Indeterminate',
-  NOT_APPLICABLE: 'Not applicable',
+  NOT_APPLICABLE: 'N/A',
 };
 
 const bindingLabel: Record<BindingStatus, string> = {
   BINDING: 'Binding',
   TIED_BINDING: 'Tied binding',
   SLACK: 'Slack',
+};
+
+const fitLabel: Record<ScenarioFit, string> = {
+  FITS: 'Fits',
+  BLOCKED: 'Blocked',
+  UNVIABLE: 'Unviable',
+};
+
+const fitPill: Record<ScenarioFit, string> = {
+  FITS: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  BLOCKED: 'border-rose-200 bg-rose-50 text-rose-700',
+  UNVIABLE: 'border-[#dddddd] bg-[#f7f8fa] text-[#6a6a6a]',
 };
 
 const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -158,6 +163,10 @@ function formatPct(value: number | null | undefined): string {
   return `${oneDecimalFormat.format(value)}%`;
 }
 
+function formatFar(value: number | null): string {
+  return value === null || !Number.isFinite(value) ? '—' : `${oneDecimalFormat.format(value)}:1`;
+}
+
 function conceptTestId(concept: ConceptOption): string {
   if (concept.testId) return concept.testId;
   const id = concept.id.toLowerCase();
@@ -167,118 +176,127 @@ function conceptTestId(concept: ConceptOption): string {
   return `concept-card-${concept.id}`;
 }
 
-const scenarioFitLabel: Record<ScenarioFit, string> = {
-  FITS: 'Fits scenario',
-  BLOCKED: 'Blocked',
-  UNVIABLE: 'Unviable',
-};
-
-const scenarioFitBadge: Record<ScenarioFit, string> = {
-  FITS: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  BLOCKED: 'border-rose-200 bg-rose-50 text-rose-700',
-  UNVIABLE: 'border-slate-200 bg-slate-100 text-slate-600',
-};
-
-function ScenarioFitBadge({ fit }: { fit: ScenarioFit }) {
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${scenarioFitBadge[fit]}`}
-    >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${
-          fit === 'FITS' ? 'bg-emerald-500' : fit === 'BLOCKED' ? 'bg-rose-500' : 'bg-slate-400'
-        }`}
-        aria-hidden="true"
-      />
-      {scenarioFitLabel[fit]}
-    </span>
-  );
+/** Clean human design names; never surface raw engine strategy slugs. */
+function conceptDisplayName(concept: ConceptOption): string {
+  const id = concept.id.toLowerCase();
+  if (id.includes('tower')) return 'Tower (MR 33)';
+  if (id.includes('low') && !id.includes('courtyard')) return '< 23 m Low-Rise';
+  if (id.includes('courtyard') || id.includes('boutique')) return '5-Storey Boutique';
+  return concept.name.replace(/^Play [A-C]\s*[—–-]\s*/, '');
 }
 
-function EvidenceStatusBadge({ status }: { status: ConceptOption['evidenceStatus'] }) {
-  const verified = status === 'VERIFIED';
+function VerdictTextPill({ verdict }: { verdict: Verdict }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-        verified
-          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-          : 'border-amber-200 bg-amber-50 text-amber-700'
-      }`}
+      className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${verdictPill[verdict]}`}
     >
-      <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
-      {verified ? 'Verified' : 'Indeterminate'}
-    </span>
-  );
-}
-
-function VerdictBadge({ verdict, compact = false }: { verdict: Verdict; compact?: boolean }) {
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border font-semibold ${verdictBadge[verdict]} ${
-        compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'
-      }`}
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${verdictDot[verdict]}`} aria-hidden="true" />
       {verdictLabel[verdict]}
     </span>
   );
 }
 
-function Section({
+function FitBadge({ fit }: { fit: ScenarioFit }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${fitPill[fit]}`}
+    >
+      {fitLabel[fit]}
+    </span>
+  );
+}
+
+function SectionCard({
   title,
-  eyebrow,
-  action,
+  trailing,
   children,
+  collapsible = false,
+  open = true,
+  onToggle,
 }: {
   title: string;
-  eyebrow?: string;
-  action?: ReactNode;
+  trailing?: ReactNode;
   children: ReactNode;
+  collapsible?: boolean;
+  open?: boolean;
+  onToggle?: () => void;
 }) {
+  const headerClass =
+    'flex items-center justify-between gap-2 border-b border-[#ebebeb] bg-[#e2e5ea] px-3 py-2 text-[12px] font-semibold text-[#222222]';
   return (
-    <section className="rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-      <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
-        <div className="min-w-0">
-          {eyebrow ? (
-            <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-              {eyebrow}
-            </p>
-          ) : null}
-          <h2 className="truncate text-[13px] font-semibold tracking-tight text-slate-900">
-            {title}
-          </h2>
+    <section className="overflow-hidden rounded-lg border border-black/[0.075] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04),0_2px_6px_rgba(0,0,0,0.04)]">
+      {collapsible ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          className={`${headerClass} w-full text-left`}
+        >
+          <span className="truncate">{title}</span>
+          <span className="flex shrink-0 items-center gap-2">
+            {trailing}
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#6a6a6a] transition-transform ${open ? '' : '-rotate-90'}`}
+              aria-hidden="true"
+            />
+          </span>
+        </button>
+      ) : (
+        <div className={headerClass}>
+          <span className="truncate">{title}</span>
+          {trailing ? <span className="shrink-0">{trailing}</span> : null}
         </div>
-        {action}
-      </div>
-      <div className="px-4 py-3">{children}</div>
+      )}
+      {open ? children : null}
     </section>
   );
 }
 
-function ToggleRow({
+function LedgerCell({
+  label,
+  value,
+  secondary,
+  tag,
+  wide = false,
+}: {
+  label: string;
+  value: string;
+  secondary?: string | undefined;
+  tag?: string | undefined;
+  wide?: boolean;
+}) {
+  return (
+    <div className={wide ? 'col-span-2 min-w-0' : 'min-w-0'}>
+      <dt className="flex items-center gap-1 text-[10px] font-medium text-[#6a6a6a]">
+        <span className="truncate">{label}</span>
+        {tag ? (
+          <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1 py-px text-[8px] font-semibold uppercase tracking-wide text-amber-700">
+            {tag}
+          </span>
+        ) : null}
+      </dt>
+      <dd className="mt-0.5 truncate text-[12px] font-semibold tabular-nums text-[#222222]">
+        {value}
+        {secondary ? (
+          <span className="ml-1 text-[10px] font-normal text-[#929292]">{secondary}</span>
+        ) : null}
+      </dd>
+    </div>
+  );
+}
+
+function InlineToggle({
   testId,
   label,
-  detail,
   checked,
   onChange,
   icon,
-  tone = 'emerald',
 }: {
   testId: string;
   label: string;
-  detail: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   icon?: ReactNode;
-  tone?: 'emerald' | 'amber' | 'slate';
 }) {
-  const activeTone =
-    tone === 'amber'
-      ? 'border-amber-200 bg-amber-50/70'
-      : tone === 'slate'
-        ? 'border-slate-200 bg-slate-50'
-        : 'border-emerald-200 bg-emerald-50/60';
-
   return (
     <button
       type="button"
@@ -286,63 +304,25 @@ function ToggleRow({
       aria-checked={checked}
       data-testid={testId}
       onClick={() => onChange(!checked)}
-      className={`flex w-full items-start justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition hover:border-slate-300 ${
-        checked ? activeTone : 'border-slate-200 bg-white'
-      }`}
+      className="flex w-full items-center justify-between gap-2 py-2 text-left"
     >
-      <span className="flex min-w-0 items-start gap-2.5">
-        {icon ? <span className="mt-0.5 text-slate-500">{icon}</span> : null}
-        <span className="min-w-0">
-          <span className="block text-xs font-semibold text-slate-900">{label}</span>
-          <span className="mt-0.5 block text-[11px] leading-4 text-slate-500">{detail}</span>
-        </span>
+      <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#3f3f3f]">
+        {icon ? <span className="text-[#929292]">{icon}</span> : null}
+        <span className="truncate">{label}</span>
       </span>
       <span
-        className={`mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border px-0.5 transition ${
-          checked ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300 bg-slate-200'
+        className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full border px-0.5 transition ${
+          checked ? 'border-[#0284c7] bg-[#0284c7]' : 'border-[#c6cbd2] bg-[#e2e5ea]'
         }`}
         aria-hidden="true"
       >
         <span
-          className={`h-3.5 w-3.5 rounded-full bg-white shadow-sm transition ${
-            checked ? 'translate-x-4' : 'translate-x-0'
+          className={`h-3 w-3 rounded-full bg-white shadow-sm transition ${
+            checked ? 'translate-x-3' : 'translate-x-0'
           }`}
         />
       </span>
     </button>
-  );
-}
-
-function LedgerRow({
-  label,
-  value,
-  secondary,
-  tag,
-}: {
-  label: string;
-  value: string;
-  secondary?: string;
-  tag?: string | undefined;
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 py-2 last:border-b-0">
-      <dt className="min-w-0 text-[11px] font-medium text-slate-500">
-        {label}
-        {tag ? (
-          <span className="ml-1.5 rounded border border-amber-200 bg-amber-50 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-amber-700">
-            {tag}
-          </span>
-        ) : null}
-      </dt>
-      <dd className="shrink-0 text-right">
-        <span className="font-mono text-xs font-semibold tabular-nums text-slate-900">{value}</span>
-        {secondary ? (
-          <span className="ml-1.5 font-mono text-[10px] tabular-nums text-slate-400">
-            {secondary}
-          </span>
-        ) : null}
-      </dd>
-    </div>
   );
 }
 
@@ -366,8 +346,6 @@ export function FeasibilitySidebar(props: SidebarProps) {
     onBuildingTypeChange,
     roadWidthM,
     onRoadWidthChange,
-    roadWidthVerified,
-    onRoadWidthVerifiedChange,
     permeableFireSurface,
     onPermeableFireSurfaceChange,
     applyFullFrontStrip12m,
@@ -381,40 +359,33 @@ export function FeasibilitySidebar(props: SidebarProps) {
     onSelectConcept,
     rules,
     evalId,
-    activeLawLabel = DEFAULT_ACTIVE_LAW,
   } = props;
 
   const [selectedRule, setSelectedRule] = useState<RuleProvenance | null>(null);
+  const [siteOpen, setSiteOpen] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.matchMedia('(min-width: 768px)').matches,
+  );
   const { ledger } = summary;
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-hidden border-r border-slate-200 bg-slate-50 text-slate-900">
-      <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-emerald-700">
-              <Layers3 className="h-3 w-3" aria-hidden="true" />
-              BKK Zoning Engine
-            </p>
-            <h1 className="mt-1 text-[15px] font-semibold tracking-tight text-slate-900">
-              Feasibility Cockpit
-            </h1>
-            <p className="mt-0.5 text-[10px] text-slate-400">
-              ย.9 subzone · Primary-source rule projection
-            </p>
-          </div>
+    <aside className="flex h-full w-full flex-col overflow-hidden bg-[#f0f2f5] text-[#222222]">
+      <header className="shrink-0 border-b border-[#dddddd] bg-white px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="truncate text-[13px] font-semibold tracking-tight text-[#222222]">
+            Bangkok Zoning · ย.9
+          </h1>
           <button
             type="button"
             onClick={onResetParcel}
             title="Reset parcel"
             aria-label="Reset parcel"
-            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#dddddd] bg-white text-[#6a6a6a] transition hover:bg-[#f7f8fa] hover:text-[#222222]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-2 flex items-center gap-1.5">
           <label htmlFor="preset-select" className="sr-only">
             Parcel preset
           </label>
@@ -423,7 +394,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
             data-testid="preset-select"
             value={activePresetId}
             onChange={(event) => onSelectPreset(event.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 shadow-sm outline-none transition focus:border-emerald-500"
+            className="h-8 min-w-0 flex-1 rounded-md border border-[#dddddd] bg-white px-2 text-[11px] font-medium text-[#3f3f3f] outline-none transition focus:border-[#0284c7]"
           >
             {presets.map((preset) => (
               <option key={preset.id} value={preset.id}>
@@ -437,14 +408,14 @@ export function FeasibilitySidebar(props: SidebarProps) {
             data-testid="draw-plot-btn"
             onClick={onToggleDrawMode}
             aria-pressed={drawMode}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition ${
               drawMode
-                ? 'border-emerald-600 bg-emerald-600 text-white'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                ? 'border-[#0284c7] bg-[#0284c7] text-white'
+                : 'border-[#dddddd] bg-white text-[#3f3f3f] hover:bg-[#f7f8fa]'
             }`}
           >
-            <PencilRuler className="h-3.5 w-3.5" aria-hidden="true" />
-            {drawMode ? 'Drawing…' : 'Draw plot'}
+            <PencilRuler className="h-3 w-3" aria-hidden="true" />
+            Draw
           </button>
         </div>
       </header>
@@ -453,78 +424,156 @@ export function FeasibilitySidebar(props: SidebarProps) {
         <div
           role="status"
           data-testid="frontage-notice"
-          className="mx-3 mt-3 flex items-start justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-800"
+          className="mx-3 mt-3 flex items-start justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] leading-4 text-amber-900"
         >
           <p>
-            Custom plot drawn — click any parcel edge on the map to mark road frontage
-            (road-dependent rules stay INDETERMINATE until selected).
+            Custom plot drawn — click a parcel edge on the map to mark road frontage.
+            Road-dependent rules stay Indeterminate until selected.
           </p>
           <button
             type="button"
             onClick={onDismissFrontageNotice}
-            className="shrink-0 rounded border border-amber-300 bg-white/60 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 transition hover:bg-white"
+            className="shrink-0 rounded border border-amber-300 bg-white/70 px-1.5 py-0.5 text-[9px] font-semibold text-amber-900 transition hover:bg-white"
           >
             Dismiss
           </button>
         </div>
       ) : null}
 
-      <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
-        {/* Site & road live controls ------------------------------------- */}
-        <Section
-          title="Site & road"
-          eyebrow="Live controls"
-          action={<Ruler className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />}
+      <div className="flex-1 space-y-3 overflow-y-auto p-3">
+        {/* 1 · Massing options & yield ---------------------------------- */}
+        <SectionCard
+          title="Massing Options & Yield"
+          trailing={
+            <span className="max-w-[62%] truncate rounded-full border border-[#dddddd] bg-[#f7f8fa] px-2 py-0.5 text-[9px] font-medium text-[#6a6a6a]">
+              {fittingConceptCount} of {concepts.length} designs fit under stated inputs
+            </span>
+          }
         >
-          <div className="space-y-3">
-            <div>
-              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                Building type
-              </p>
-              <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
+          <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,0.8fr)_minmax(0,0.85fr)_auto] items-center gap-1.5 border-b border-black/[0.055] bg-[#f7f8fa] px-2.5 py-1 text-[8px] font-semibold uppercase tracking-[0.08em] text-[#929292]">
+            <span>Concept</span>
+            <span className="text-right">Floors · H</span>
+            <span className="text-right">FAR m²</span>
+            <span className="text-right">Status</span>
+          </div>
+          <div className="divide-y divide-black/[0.055]">
+            {concepts.map((concept) => {
+              const active = concept.id === activeConceptId;
+              return (
                 <button
+                  key={concept.id}
                   type="button"
-                  data-testid="building-type-condo"
-                  aria-pressed={buildingType === 'condo'}
-                  onClick={() => onBuildingTypeChange('condo')}
-                  className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
-                    buildingType === 'condo'
-                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200'
-                      : 'text-slate-500 hover:text-slate-800'
+                  data-testid={conceptTestId(concept)}
+                  aria-pressed={active}
+                  onClick={() => onSelectConcept(concept.id)}
+                  className={`grid w-full grid-cols-[minmax(0,1.45fr)_minmax(0,0.8fr)_minmax(0,0.85fr)_auto] items-center gap-1.5 border-l-2 px-2 py-2 text-left transition ${
+                    active
+                      ? 'border-[#0284c7] bg-[#f7f8fa]'
+                      : 'border-transparent hover:bg-[#f7f8fa]'
                   }`}
                 >
-                  <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Condominium
+                  <span className="min-w-0 truncate text-[11px] font-semibold text-[#222222]">
+                    {conceptDisplayName(concept)}
+                  </span>
+                  <span className="truncate text-right text-[10px] tabular-nums text-[#3f3f3f]">
+                    {concept.floorCount} · {oneDecimalFormat.format(concept.heightM)} m
+                  </span>
+                  <span className="truncate text-right text-[10px] tabular-nums text-[#3f3f3f]">
+                    {numberFormat.format(concept.gfaSqm)}
+                  </span>
+                  <span className="flex justify-end">
+                    <FitBadge fit={concept.scenarioFit} />
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  data-testid="building-type-apartment"
-                  aria-pressed={buildingType === 'apartment'}
-                  onClick={() => onBuildingTypeChange('apartment')}
-                  className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
-                    buildingType === 'apartment'
-                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                  Serviced Apartment
-                </button>
-              </div>
-              <p className="mt-1 text-[10px] leading-4 text-slate-400">
-                Both are Bangkok ย.9 collective residential (อาคารอยู่อาศัยรวม) under the same
-                rules. The toggle changes floor-to-floor height, floor count, and net
-                sellable / leasable yield.
-              </p>
-            </div>
+              );
+            })}
+          </div>
 
-            <div>
-              <div className="flex items-baseline justify-between gap-2">
-                <label htmlFor="road-width-slider" className="text-xs font-semibold text-slate-700">
-                  Road right-of-way
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-black/[0.055] px-3 py-2.5">
+            <LedgerCell
+              label="Plot Area"
+              value={formatSqm(ledger.plotAreaSqm)}
+              secondary={`${oneDecimalFormat.format(ledger.plotAreaSqWah)} sq.wah`}
+            />
+            <LedgerCell label="Statutory FAR" value={formatFar(ledger.statutoryFar)} />
+            <LedgerCell label="FAR-Counted Area" value={formatSqm(ledger.modeledFarGfaSqm)} />
+            <LedgerCell
+              label="Est. Sellable"
+              value={formatSqm(ledger.sellableAreaSqm)}
+              tag={ledger.sellableIsAssumption ? 'Assumption' : undefined}
+            />
+            <LedgerCell
+              label="Qualifying Open Space"
+              value={formatSqm(ledger.openSpaceSqm)}
+              secondary={`${formatPct(ledger.openSpacePctOfPlot)} plot`}
+              wide
+            />
+          </dl>
+        </SectionCard>
+
+        {/* 2 · Site & road assumptions ---------------------------------- */}
+        <SectionCard
+          title="Site & Road Assumptions"
+          collapsible
+          open={siteOpen}
+          onToggle={() => setSiteOpen((value) => !value)}
+          trailing={
+            <span className="rounded border border-[#dddddd] bg-white px-1.5 py-0.5 text-[9px] font-medium text-[#6a6a6a]">
+              {oneDecimalFormat.format(roadWidthM)} m
+            </span>
+          }
+        >
+          <div className="px-3 py-2.5">
+            <div className="grid grid-cols-2 gap-0.5 rounded-md bg-[#e2e5ea] p-0.5">
+              <button
+                type="button"
+                data-testid="building-type-condo"
+                aria-pressed={buildingType === 'condo'}
+                onClick={() => onBuildingTypeChange('condo')}
+                className={`flex h-7 items-center justify-center gap-1 rounded text-[11px] font-semibold transition ${
+                  buildingType === 'condo'
+                    ? 'bg-white text-[#222222] shadow-sm'
+                    : 'text-[#6a6a6a] hover:text-[#222222]'
+                }`}
+              >
+                <Building2 className="h-3 w-3" aria-hidden="true" />
+                Condo
+              </button>
+              <button
+                type="button"
+                data-testid="building-type-apartment"
+                aria-pressed={buildingType === 'apartment'}
+                onClick={() => onBuildingTypeChange('apartment')}
+                className={`flex h-7 items-center justify-center gap-1 rounded text-[11px] font-semibold transition ${
+                  buildingType === 'apartment'
+                    ? 'bg-white text-[#222222] shadow-sm'
+                    : 'text-[#6a6a6a] hover:text-[#222222]'
+                }`}
+              >
+                <MapIcon className="h-3 w-3" aria-hidden="true" />
+                Apartment
+              </button>
+            </div>
+            <p className="mt-1.5 text-[10px] leading-4 text-[#6a6a6a]">
+              Both use Bangkok ย.9 collective residential rules; type changes floor height
+              and yield.
+            </p>
+
+            <div className="mt-2 border-t border-black/[0.055] pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="road-width-slider"
+                  className="text-[11px] font-medium text-[#3f3f3f]"
+                >
+                  Road ROW
                 </label>
-                <span className="font-mono text-sm font-semibold tabular-nums text-slate-900">
-                  {oneDecimalFormat.format(roadWidthM)} m
+                <span className="flex items-center gap-1.5">
+                  <span className="text-[12px] font-semibold tabular-nums text-[#222222]">
+                    {oneDecimalFormat.format(roadWidthM)} m
+                  </span>
+                  <span className="rounded border border-amber-200 bg-amber-50 px-1 py-px text-[8px] font-semibold uppercase tracking-wide text-amber-700">
+                    Assumed
+                  </span>
                 </span>
               </div>
               <input
@@ -542,7 +591,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
                 aria-valuenow={roadWidthM}
                 aria-valuetext={`${oneDecimalFormat.format(roadWidthM)} metres`}
               />
-              <div className="mt-1.5 flex flex-wrap gap-1">
+              <div className="mt-1 flex flex-wrap gap-1">
                 {ROAD_WIDTH_THRESHOLDS.map((threshold) => {
                   const active = Math.abs(threshold - roadWidthM) < 0.001;
                   return (
@@ -551,10 +600,10 @@ export function FeasibilitySidebar(props: SidebarProps) {
                       type="button"
                       data-testid={`road-width-pill-${String(threshold).replace('.', '-')}`}
                       onClick={() => onRoadWidthChange(threshold)}
-                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums transition ${
+                      className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold tabular-nums transition ${
                         active
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                          ? 'border-[#222222] bg-[#222222] text-white'
+                          : 'border-[#dddddd] bg-white text-[#6a6a6a] hover:bg-[#f7f8fa]'
                       }`}
                     >
                       {threshold} m
@@ -562,227 +611,83 @@ export function FeasibilitySidebar(props: SidebarProps) {
                   );
                 })}
               </div>
-              <p className="mt-1 text-[10px] leading-4 text-slate-400">
-                Watch the envelope and rule states flip across the 10 m and 18 m statutory
-                thresholds.
-              </p>
             </div>
 
-            <ToggleRow
-              testId="row-verified-toggle"
-              label={roadWidthVerified ? 'Verified legal ROW' : 'Unverified / estimated ROW'}
-              detail={
-                roadWidthVerified
-                  ? 'Road width is confirmed from a primary source.'
-                  : 'Assumption only — affected rules stay INDETERMINATE.'
-              }
-              checked={roadWidthVerified}
-              onChange={onRoadWidthVerifiedChange}
-              icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}
-              tone={roadWidthVerified ? 'emerald' : 'amber'}
-            />
-
-            <ToggleRow
-              testId="permeable-toggle"
-              label={permeableFireSurface ? 'Permeable pavers' : 'Impermeable asphalt'}
-              detail={
-                permeableFireSurface
-                  ? 'Permeable open space can qualify toward ย.9 open-space ratios.'
-                  : 'Impermeable surface is excluded from the ย.9 50% permeable open-space test.'
-              }
-              checked={permeableFireSurface}
-              onChange={onPermeableFireSurfaceChange}
-              icon={<Droplets className="h-3.5 w-3.5" aria-hidden="true" />}
-              tone={permeableFireSurface ? 'emerald' : 'amber'}
-            />
-
-            <ToggleRow
-              testId="front-strip-toggle"
-              label="12 m front strip"
-              detail="BMA cl.52(6) front-strip setback, applied to the road frontage."
-              checked={applyFullFrontStrip12m}
-              onChange={onApplyFullFrontStrip12mChange}
-              icon={<Ruler className="h-3.5 w-3.5" aria-hidden="true" />}
-              tone="slate"
-            />
+            <div className="mt-1 border-t border-black/[0.055]">
+              <InlineToggle
+                testId="permeable-toggle"
+                label="Permeable fire surface"
+                checked={permeableFireSurface}
+                onChange={onPermeableFireSurfaceChange}
+                icon={<Droplets className="h-3 w-3" aria-hidden="true" />}
+              />
+            </div>
+            <div className="border-t border-black/[0.055]">
+              <InlineToggle
+                testId="front-strip-toggle"
+                label="BMA cl.52(6) 12 m front strip"
+                checked={applyFullFrontStrip12m}
+                onChange={onApplyFullFrontStrip12mChange}
+                icon={<Ruler className="h-3 w-3" aria-hidden="true" />}
+              />
+            </div>
           </div>
-        </Section>
+        </SectionCard>
 
-        {/* Developer summary -------------------------------------------- */}
-        <Section
-          title="Developer summary"
-          eyebrow="3-question read-out"
-          action={<VerdictBadge verdict={summary.overallVerdict} />}
-        >
-          <div
-            className={`rounded-lg border px-3 py-2.5 ${verdictBadge[summary.overallVerdict]}`}
-          >
-            <p className="text-xs font-semibold leading-5">{summary.headline}</p>
-            {summary.bindingConstraintLabel ? (
-              <p className="mt-1 text-[10px] font-medium uppercase tracking-[0.1em] opacity-80">
-                Binding constraint · {summary.bindingConstraintLabel}
-              </p>
-            ) : null}
-          </div>
-
-          <dl className="mt-2">
-            <LedgerRow
-              label="Plot area"
-              value={formatSqm(ledger.plotAreaSqm)}
-              secondary={`${oneDecimalFormat.format(ledger.plotAreaSqWah)} sq.wah`}
-            />
-            <LedgerRow
-              label="Statutory FAR"
-              value={ledger.statutoryFar === null ? '—' : `${ledger.statutoryFar}:1`}
-            />
-            <LedgerRow label="Modeled FAR GFA" value={formatSqm(ledger.modeledFarGfaSqm)} />
-            <LedgerRow
-              label="Est. sellable / leasable"
-              value={formatSqm(ledger.sellableAreaSqm)}
-              tag={ledger.sellableIsAssumption ? 'Assumption' : undefined}
-            />
-            <LedgerRow
-              label="Qualifying open space"
-              value={formatSqm(ledger.openSpaceSqm)}
-              secondary={`${formatPct(ledger.openSpacePctOfPlot)} plot · ${formatPct(
-                ledger.openSpacePctOfGfa,
-              )} GFA`}
-            />
-          </dl>
-        </Section>
-
-        {/* Concept plays ------------------------------------------------ */}
-        <Section
-          title="Concept plays"
-          eyebrow="Massing options"
-          action={<span className="font-mono text-[10px] text-slate-400">{concepts.length} plays</span>}
-        >
-          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
-            <Layers3 className="h-3 w-3 text-slate-400" aria-hidden="true" />
-            {fittingConceptCount} of {concepts.length} designs fit under stated inputs
-          </div>
-          <div className="space-y-2">
-            {concepts.map((concept, index) => {
-              const active = concept.id === activeConceptId;
-              return (
-                <button
-                  key={concept.id}
-                  type="button"
-                  data-testid={conceptTestId(concept)}
-                  aria-pressed={active}
-                  onClick={() => onSelectConcept(concept.id)}
-                  className={`w-full rounded-lg border p-3 text-left transition ${
-                    active
-                      ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-500/20'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-emerald-700">
-                        <span className="rounded bg-emerald-100 px-1 py-px text-emerald-800">
-                          Play {String.fromCharCode(65 + index)}
-                        </span>
-                      </p>
-                      <p className="mt-1 truncate text-xs font-semibold text-slate-900">{concept.name}</p>
-                      <p className="mt-0.5 text-[10px] uppercase tracking-[0.1em] text-slate-400">
-                        {concept.strategyTag}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <ScenarioFitBadge fit={concept.scenarioFit} />
-                      <EvidenceStatusBadge status={concept.evidenceStatus} />
-                    </div>
-                  </div>
-                  <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2">
-                    <div>
-                      <p className="text-[9px] uppercase tracking-wide text-slate-400">Floors</p>
-                      <p className="font-mono text-xs font-semibold tabular-nums text-slate-800">
-                        {concept.floorCount}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] uppercase tracking-wide text-slate-400">Height</p>
-                      <p className="font-mono text-xs font-semibold tabular-nums text-slate-800">
-                        {oneDecimalFormat.format(concept.heightM)} m
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] uppercase tracking-wide text-slate-400">GFA</p>
-                      <p className="font-mono text-xs font-semibold tabular-nums text-slate-800">
-                        {numberFormat.format(concept.gfaSqm)} m²
-                      </p>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </Section>
-
-        {/* Compliance checklist ---------------------------------------- */}
-        <Section
-          title="Compliance checklist"
-          eyebrow="Pass / fail / indeterminate"
-          action={
-            <span className="font-mono text-[10px] text-slate-400">
-              {rules.length} rules
-            </span>
+        {/* 3 · Compliance & surveyor due diligence ---------------------- */}
+        <SectionCard
+          title="Compliance & Surveyor Due Diligence"
+          trailing={
+            <span className="text-[9px] font-medium text-[#6a6a6a]">{rules.length} rules</span>
           }
         >
-          <ul className="-mx-1 divide-y divide-slate-100">
+          <div className="border-l-2 border-amber-400 bg-amber-50/60 px-3 py-2 text-[10px] leading-4 text-amber-900">
+            Site evidence pending: verify continuous legal public ROW & DOL cadastral
+            title — scenario fit uses stated inputs.
+          </div>
+          <ul className="divide-y divide-black/[0.055]">
             {rules.map((rule) => (
               <li key={rule.id}>
                 <button
                   type="button"
                   data-testid={`rule-row-${rule.id}`}
                   onClick={() => setSelectedRule(rule.provenance)}
-                  className="group flex w-full items-start gap-2 rounded-md px-1 py-2 text-left transition hover:bg-slate-50"
+                  className="group flex w-full items-start gap-2 px-3 py-2 text-left transition hover:bg-[#f7f8fa]"
                 >
-                  <span className="mt-0.5 shrink-0">
-                    <VerdictBadge verdict={rule.verdict} compact />
-                  </span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-[11px] font-semibold text-slate-800">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate text-[11px] font-medium text-[#222222]">
                         {rule.label}
                       </span>
                       {rule.binding ? (
-                        <span className="rounded border border-slate-900 bg-slate-900 px-1 py-px text-[8px] font-bold uppercase tracking-[0.12em] text-white">
+                        <span className="shrink-0 rounded border border-[#222222] bg-[#222222] px-1 py-px text-[8px] font-bold uppercase tracking-wide text-white">
                           Binding
                         </span>
                       ) : null}
+                      <VerdictTextPill verdict={rule.verdict} />
                     </span>
-                    {rule.clause ? (
-                      <span className="mt-0.5 block truncate text-[9px] uppercase tracking-[0.1em] text-slate-400">
-                        {rule.clause}
-                      </span>
-                    ) : null}
-                    <span className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-[10px] tabular-nums text-slate-500">
-                      <span>actual {rule.actual}</span>
-                      <span className="text-slate-300">/</span>
-                      <span>required {rule.required}</span>
+                    <span className="mt-0.5 flex flex-wrap gap-x-1.5 text-[10px] tabular-nums text-[#6a6a6a]">
+                      <span className="truncate">actual {rule.actual}</span>
+                      <span className="text-[#c6cbd2]">/</span>
+                      <span className="truncate">required {rule.required}</span>
                     </span>
                   </span>
                   <ChevronRight
-                    className="mt-1 h-3.5 w-3.5 shrink-0 text-slate-300 transition group-hover:text-slate-600"
+                    className="mt-1 h-3 w-3 shrink-0 text-[#c6cbd2] transition group-hover:text-[#6a6a6a]"
                     aria-hidden="true"
                   />
                 </button>
               </li>
             ))}
           </ul>
-        </Section>
+        </SectionCard>
       </div>
 
-      <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-2.5">
-        <p className="text-[9px] font-medium leading-4 text-slate-500">{activeLawLabel}</p>
-        <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[9px] text-slate-400">
-          <span className="uppercase tracking-[0.12em]">evalId</span>
-          <span data-testid="sidebar-eval-id" className="truncate text-slate-600">
-            {evalId}
-          </span>
-        </p>
+      <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-[#dddddd] bg-white px-3 py-1.5 text-[11px] text-[#6a6a6a]">
+        <span className="truncate">B.E. 2556 Active · Draft Excluded</span>
+        <span data-testid="sidebar-eval-id" className="shrink-0 truncate tabular-nums">
+          {evalId}
+        </span>
       </footer>
 
       <RuleProvenanceDrawer
