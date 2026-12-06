@@ -853,8 +853,7 @@ const buttonStyle: React.CSSProperties = {
   whiteSpace: 'nowrap',
 };
 
-const pillStyle = (active: boolean): React.CSSProperties => ({
-  padding: '3px 7px',
+const pillStyle = (active: boolean): React.CSSProperties => ({  padding: '3px 7px',
   borderRadius: 9999,
   border: active ? '1px solid rgba(2, 132, 199, 0.35)' : HAIRLINE,
   background: active ? 'rgba(2, 132, 199, 0.10)' : 'rgba(255, 255, 255, 0.6)',
@@ -865,6 +864,15 @@ const pillStyle = (active: boolean): React.CSSProperties => ({
   cursor: 'pointer',
   whiteSpace: 'nowrap',
 });
+
+function ToolbarDivider(): React.ReactElement {
+  return (
+    <span
+      aria-hidden="true"
+      className="mx-0.5 h-3.5 w-px shrink-0 self-center bg-black/10"
+    />
+  );
+}
 
 const LEGEND_ITEMS: { key: 'parcel' | 'frontage' | 'envelope' | 'massing'; color: string; label: string }[] = [
   { key: 'parcel', color: '#22d3ee', label: 'Parcel' },
@@ -1296,7 +1304,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
 
       <div style={panelStyle} data-testid="viewport-controls">
         <button type="button" style={buttonStyle} onClick={resetToParcel}>
-          Reset
+          Reset view
         </button>
         <button type="button" style={buttonStyle} onClick={topDown}>
           2D
@@ -1304,6 +1312,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         <button type="button" style={buttonStyle} onClick={isometric}>
           3D
         </button>
+        <ToolbarDivider />
         <button
           type="button"
           aria-pressed={editMode}
@@ -1312,6 +1321,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         >
           Edit
         </button>
+        <ToolbarDivider />
         <button
           type="button"
           aria-pressed={envelopeVisible}
@@ -1336,6 +1346,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         >
           3D Context
         </button>
+        <ToolbarDivider />
         <span
           aria-hidden="true"
           className="hidden items-center text-[10px] font-semibold uppercase tracking-wide sm:inline-flex"
@@ -1375,7 +1386,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
           }}
         >
           <option value="" disabled>
-            Jump to…
+            Jump to area…
           </option>
           {NEIGHBORHOOD_JUMPS.map((destination) => (
             <option key={destination.name} value={destination.name}>
@@ -1410,12 +1421,12 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       </div>
 
       <div
-        className="pointer-events-none z-[5] flex shrink-0 items-center gap-2 overflow-hidden border-t border-black/[0.06] bg-white/95 px-2 py-1.5 text-[10px] leading-tight text-[#222] backdrop-blur lg:absolute lg:bottom-2.5 lg:left-2.5 lg:w-auto lg:max-w-[calc(100%-20px)] lg:flex-col lg:items-start lg:gap-1 lg:rounded-lg lg:border lg:border-black/[0.08] lg:px-2.5 lg:py-1.5 lg:text-[11px] lg:shadow-sm"
+        className="pointer-events-none z-[5] flex shrink-0 flex-col items-stretch gap-1 overflow-hidden border-t border-black/[0.06] bg-white/95 px-2 py-1.5 text-[10px] leading-tight text-[#222] backdrop-blur lg:absolute lg:bottom-2.5 lg:left-2.5 lg:w-auto lg:max-w-[calc(100%-20px)] lg:items-start lg:rounded-lg lg:border lg:border-black/[0.08] lg:px-2.5 lg:py-1.5 lg:text-[11px] lg:shadow-sm"
         data-testid="viewport-legend"
       >
         {activeConceptName ? (
           <div
-            className="hidden max-w-full truncate font-semibold lg:block"
+            className="block w-full min-w-0 truncate font-semibold"
             style={{
               fontVariantNumeric: 'tabular-nums',
               letterSpacing: '0.01em',
@@ -1429,7 +1440,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
               : ''}
           </div>
         ) : null}
-        <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[#555] lg:flex-wrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[#555]">
           {visibleLegendItems.map((item) => (
             <span
               key={item.label}
@@ -1453,7 +1464,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         modeledSetbacks &&
         (envelopeSlices?.length ?? 0) > 0 ? (
           <div
-            className="min-w-0 shrink-0 basis-full truncate whitespace-nowrap text-[#555] lg:basis-auto"
+            className="w-full min-w-0 text-[#555]"
             style={{ fontVariantNumeric: 'tabular-nums' }}
             data-testid="viewport-modeled-setbacks"
           >
@@ -1462,7 +1473,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         ) : null}
         <span
           data-testid="viewport-eval-id"
-          className="ml-auto min-w-0 max-w-[45%] shrink-0 truncate lg:ml-0 lg:max-w-full"
+          className="w-full min-w-0 truncate"
           style={{
             color: MUTED_INK,
             opacity: 0.65,

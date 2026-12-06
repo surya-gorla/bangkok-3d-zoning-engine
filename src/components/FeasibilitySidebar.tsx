@@ -325,6 +325,7 @@ function LedgerCell({
   caption,
   tag,
   wide = false,
+  strong = false,
 }: {
   label: string;
   value: string;
@@ -332,6 +333,7 @@ function LedgerCell({
   caption?: string | undefined;
   tag?: string | undefined;
   wide?: boolean;
+  strong?: boolean;
 }) {
   return (
     <div className={wide ? 'col-span-2 min-w-0' : 'min-w-0'}>
@@ -343,7 +345,13 @@ function LedgerCell({
           </span>
         ) : null}
       </dt>
-      <dd className="mt-0.5 truncate text-[12px] font-semibold tabular-nums text-[#222222]">
+      <dd
+        className={`mt-0.5 truncate tabular-nums ${
+          strong
+            ? 'text-[14px] font-semibold tracking-tight text-[#111111]'
+            : 'text-[12px] font-semibold text-[#222222]'
+        }`}
+      >
         {value}
         {secondary ? (
           <span className="ml-1 text-[10px] font-normal text-[#929292]">{secondary}</span>
@@ -379,8 +387,8 @@ function InlineToggle({
       className="flex w-full items-center justify-between gap-2 py-2 text-left"
     >
       <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#3f3f3f]">
-        {icon ? <span className="text-[#929292]">{icon}</span> : null}
-        <span className="truncate">{label}</span>
+        {icon ? <span className="shrink-0 text-[#929292]">{icon}</span> : null}
+        <span className="whitespace-normal leading-4">{label}</span>
       </span>
       <span
         className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full border px-0.5 transition ${
@@ -418,6 +426,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
     onBuildingTypeChange,
     roadWidthM,
     roadWidthUnset = false,
+    roadWidthVerified = false,
     onRoadWidthChange,
     isCustomPlot = false,
     inputsPending = false,
@@ -504,7 +513,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
             }`}
           >
             <PencilRuler className="h-3 w-3" aria-hidden="true" />
-            Draw
+            {drawMode ? 'Cancel drawing' : 'Draw plot'}
           </button>
         </div>
       </header>
@@ -555,7 +564,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
               </p>
             </div>
           ) : null}
-          <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,0.8fr)_minmax(0,0.85fr)_auto] items-center gap-1.5 border-b border-black/[0.055] bg-[#f7f8fa] px-2.5 py-1 text-[8px] font-semibold uppercase tracking-[0.08em] text-[#929292]">
+          <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.72fr)_62px] items-center gap-1.5 border-b border-black/[0.055] bg-[#f7f8fa] px-2.5 py-1 text-[8px] font-semibold uppercase tracking-[0.08em] text-[#929292]">
             <span>Concept</span>
             <span className="text-right">Floors · H</span>
             <span className="text-right">FAR m²</span>
@@ -565,6 +574,8 @@ export function FeasibilitySidebar(props: SidebarProps) {
             {concepts.map((concept) => {
               const active = concept.id === activeConceptId;
               const yieldSuppressed = inputsPending || geometryInvalid;
+              const blocked = concept.scenarioFit === 'BLOCKED';
+              const numericTone = blocked ? 'text-[#8a9099]' : 'text-[#3f3f3f]';
               return (
                 <button
                   key={concept.id}
@@ -572,7 +583,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
                   data-testid={conceptTestId(concept)}
                   aria-pressed={active}
                   onClick={() => onSelectConcept(concept.id)}
-                  className={`grid w-full grid-cols-[minmax(0,1.45fr)_minmax(0,0.8fr)_minmax(0,0.85fr)_auto] items-center gap-1.5 border-l-2 px-2 py-2 text-left transition ${
+                  className={`grid w-full grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.72fr)_62px] items-center gap-1.5 border-l-2 px-2.5 py-2 text-left transition ${
                     active
                       ? 'border-[#0284c7] bg-[#f7f8fa]'
                       : 'border-transparent hover:bg-[#f7f8fa]'
@@ -581,12 +592,12 @@ export function FeasibilitySidebar(props: SidebarProps) {
                   <span className="min-w-0 truncate text-[11px] font-semibold text-[#222222]">
                     {conceptDisplayName(concept)}
                   </span>
-                  <span className="truncate text-right text-[10px] tabular-nums text-[#3f3f3f]">
+                  <span className={`truncate text-right text-[10px] tabular-nums ${numericTone}`}>
                     {yieldSuppressed
                       ? '—'
                       : `${concept.floorCount} · ${oneDecimalFormat.format(concept.heightM)} m`}
                   </span>
-                  <span className="truncate text-right text-[10px] tabular-nums text-[#3f3f3f]">
+                  <span className={`truncate text-right text-[10px] tabular-nums ${numericTone}`}>
                     {yieldSuppressed ? '—' : numberFormat.format(concept.gfaSqm)}
                   </span>
                   <span className="flex justify-end">
@@ -609,7 +620,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
           {assumptionSentences.length > 0 ? (
             <div
               data-testid="assumptions-behind-fits"
-              className="space-y-0.5 border-t border-black/[0.055] px-3 py-2"
+              className="space-y-0.5 border-y border-black/[0.055] bg-[#f7f8fa] px-3 py-2"
             >
               <p className="text-[11px] font-semibold text-[#3f3f3f]">
                 Assumptions behind Fits
@@ -627,15 +638,6 @@ export function FeasibilitySidebar(props: SidebarProps) {
               assumptionSentences.length > 0 ? '' : 'border-t border-black/[0.055]'
             }`}
           >
-            <LedgerCell
-              label="Plot Area"
-              value={geometryInvalid ? '—' : formatSqm(ledger.plotAreaSqm)}
-              secondary={
-                geometryInvalid
-                  ? undefined
-                  : `${oneDecimalFormat.format(ledger.plotAreaSqWah)} sq.wah`
-              }
-            />
             <LedgerCell label="Zone Base FAR" value={formatFar(ledger.statutoryBaseFar)} />
             <LedgerCell
               label="Achieved FAR"
@@ -644,11 +646,22 @@ export function FeasibilitySidebar(props: SidebarProps) {
             <LedgerCell
               label="FAR-Counted Area"
               value={ledgerSuppressed ? '—' : formatSqm(ledger.modeledFarGfaSqm)}
+              strong
             />
             <LedgerCell
               label="Est. Sellable"
               value={ledgerSuppressed ? '—' : formatSqm(ledger.sellableAreaSqm)}
               tag={ledger.sellableIsAssumption ? 'Assumption' : undefined}
+              strong
+            />
+            <LedgerCell
+              label="Plot Area"
+              value={geometryInvalid ? '—' : formatSqm(ledger.plotAreaSqm)}
+              secondary={
+                geometryInvalid
+                  ? undefined
+                  : `${oneDecimalFormat.format(ledger.plotAreaSqWah)} sq.wah`
+              }
             />
             <LedgerCell
               label={
@@ -680,8 +693,10 @@ export function FeasibilitySidebar(props: SidebarProps) {
           open={siteOpen}
           onToggle={() => setSiteOpen((value) => !value)}
           trailing={
-            <span className="rounded border border-[#dddddd] bg-white px-1.5 py-0.5 text-[9px] font-medium text-[#6a6a6a]">
-              {roadWidthUnset ? 'Not set' : `${oneDecimalFormat.format(roadWidthM)} m`}
+            <span className="rounded border border-[#dddddd] bg-white px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-[#6a6a6a]">
+              {roadWidthUnset
+                ? 'ROW unset'
+                : `${oneDecimalFormat.format(roadWidthM)} m · ${roadWidthVerified ? 'Verified' : 'Assumed'}`}
             </span>
           }
         >
@@ -779,7 +794,10 @@ export function FeasibilitySidebar(props: SidebarProps) {
                     : `${oneDecimalFormat.format(roadWidthM)} metres`
                 }
               />
-              <div className="mt-1 flex flex-wrap gap-1">
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                <p className="w-full text-[9px] font-medium uppercase tracking-[0.08em] text-[#929292]">
+                  Test widths
+                </p>
                 {ROAD_WIDTH_THRESHOLDS.map((threshold) => {
                   const active =
                     !roadWidthUnset && Math.abs(threshold - roadWidthM) < 0.001;
@@ -789,7 +807,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
                       type="button"
                       data-testid={`road-width-pill-${String(threshold).replace('.', '-')}`}
                       onClick={() => onRoadWidthChange(threshold)}
-                      className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold tabular-nums transition ${
+                      className={`inline-flex min-h-[28px] items-center rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition ${
                         active
                           ? 'border-[#222222] bg-[#222222] text-white'
                           : 'border-[#dddddd] bg-white text-[#6a6a6a] hover:bg-[#f7f8fa]'
