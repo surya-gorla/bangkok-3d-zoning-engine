@@ -874,7 +874,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
           title="Compliance & Surveyor Due Diligence"
           trailing={
             <span className="text-[9px] font-medium text-[#6a6a6a]">
-              {inputsPending ? 'Pending' : `${rules.length} rules`}
+              {geometryInvalid ? 'Suspended' : inputsPending ? 'Pending' : `${rules.length} rules`}
             </span>
           }
         >
@@ -882,6 +882,13 @@ export function FeasibilitySidebar(props: SidebarProps) {
             <p className="px-3 py-2 text-[10px] leading-4 text-[#6a6a6a]">
               Mark road frontage on the map and choose an assumed ROW width to evaluate
               Bangkok ย.9 rules.
+            </p>
+          ) : geometryInvalid ? (
+            <p
+              data-testid="compliance-suspended"
+              className="px-3 py-2 text-[10px] leading-4 text-[#6a6a6a]"
+            >
+              Compliance is suspended until the self-intersecting parcel geometry is fixed.
             </p>
           ) : (
             <>

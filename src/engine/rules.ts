@@ -534,7 +534,9 @@ export function evaluateConceptRules(
   );
 
   // --- MR 33 road access (4 conjuncts) -----------------------------------
-  const tier: 10 | 18 = totalFloor > o.mr33TierAreaSqm ? 18 : 10;
+  // MR 33 tiers on statutory total floor area, which includes the single-floor
+  // statutory figure: a 30,000 m² total with one 30,000.01 m² floor is 18 m tier.
+  const tier: 10 | 18 = mr33Area > o.mr33TierAreaSqm ? 18 : 10;
 
   const roadConjuncts = (requiredRow: number) => {
     const frontageOk = hasFrontage && maxSingleFrontage + EPS >= o.frontageMinM;

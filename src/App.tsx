@@ -84,7 +84,9 @@ function inputsFromSite(site: SiteState): SiteLegalInputs {
     applyFullFrontStrip12m: site.applyFullFrontStrip12m,
     buildingType: site.buildingType,
     zoneCode: 'ย.9',
-    zoneVerified: !site.isCustomPlot,
+    // Editing a preset's vertices makes it custom: the ย.9 assumption is no
+    // longer verified, so R-USE-01 must degrade to INDETERMINATE.
+    zoneVerified: !site.isCustomPlot && site.presetId !== 'custom',
   };
 }
 
@@ -468,7 +470,7 @@ export default function App() {
         <FeasibilitySidebar
           presets={presetOptions}
           activePresetId={site.presetId}
-          isCustomPlot={site.isCustomPlot}
+          isCustomPlot={site.isCustomPlot || site.presetId === 'custom'}
           onSelectPreset={handleSelectPreset}
           drawMode={drawMode}
           onToggleDrawMode={handleToggleDrawMode}

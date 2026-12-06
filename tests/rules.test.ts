@@ -314,6 +314,19 @@ describe('FIX-04-ROAD-BOUNDARY (Goldfish-recomputed)', () => {
     expect(rule(roadRuleAt(18.01, 30_000.01), 'MR33-ROAD-18').verdict).toBe('SATISFIED');
   });
 
+  it('tiers on mr33Area: 30,000 m² total with a 30,000.01 m² floor needs the 18 m ROW', () => {
+    const rules = evaluate(
+      baseMetrics({
+        totalFloorAreaSqm: 30_000,
+        largestFloorAreaSqm: 1000,
+        mr33StatutoryAreaSqm: 30_000.01,
+      }),
+      baseInputs({ roadWidthM: 10, roadWidthVerified: true, roadContinuityVerified: true }),
+    );
+    expect(rule(rules, 'MR33-ROAD-10').verdict).toBe('NOT_APPLICABLE');
+    expect(rule(rules, 'MR33-ROAD-18').verdict).toBe('VIOLATED');
+  });
+
   it('a proven < 12 m corridor yields VIOLATED even when continuity is unknown', () => {
     const rules = roadRuleAt(10.0, 12_000, 11.99, null);
     expect(rule(rules, 'MR33-ROAD-10').verdict).toBe('VIOLATED');

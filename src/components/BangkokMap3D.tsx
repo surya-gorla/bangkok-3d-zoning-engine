@@ -1216,6 +1216,12 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
   const [buildingsVisible, setBuildingsVisible] = useState(showSurroundingBuildings);
   const [editMode, setEditMode] = useState(false);
   const [drawPointsCount, setDrawPointsCount] = useState(0);
+
+  // Draw and edit are strictly mutually exclusive: a stale vertex/midpoint
+  // handle must never remain clickable while the user is drawing a new ring.
+  useEffect(() => {
+    if (drawMode) setEditMode(false);
+  }, [drawMode]);
   const buildingsVisibleRef = useRef(buildingsVisible);
   buildingsVisibleRef.current = buildingsVisible;
   const lastCityFilterSignatureRef = useRef<string | null>(null);
@@ -1433,7 +1439,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     updateParcelData(map, ring, frontageEdgeIndices ?? []);
     updateContextForParcel(map, ring, hidePresetParcelBuildings);
     refreshParcelDerived(map, ring, hidePresetParcelBuildings);
-    if (!editMode) {
+    if (!editMode || drawMode) {
       markersRef.current.forEach((marker) => marker.remove());
       markersRef.current = [];
       return;
@@ -1443,7 +1449,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         callbacksRef.current.onParcelChange?.(next, nextFrontage),
       frontageEdgeIndices: frontageEdgeIndices ?? [],
     });
-  }, [ring, frontageEdgeIndices, hidePresetParcelBuildings, editMode, refreshParcelDerived]);
+  }, [ring, frontageEdgeIndices, hidePresetParcelBuildings, editMode, drawMode, refreshParcelDerived]);
 
   useEffect(() => {
     drawModeRef.current = drawMode;
@@ -1641,6 +1647,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
   }, []);
 
   const toggleEditMode = useCallback((): void => {
+    if (drawMode) return;
     setEditMode((previous) => {
       const next = !previous;
       if (next) {
@@ -1650,7 +1657,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       }
       return next;
     });
-  }, []);
+  }, [drawMode]);
 
   const visibleLegendItems = LEGEND_ITEMS.filter((item) =>
     item.key === 'envelope'
@@ -1679,7 +1686,8 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         <button
           type="button"
           aria-pressed={editMode}
-          style={pillStyle(editMode)}
+          disabled={drawMode}
+          style={{ ...pillStyle(editMode), ...(drawMode ? { opacity: 0.4, cursor: 'not-allowed' } : {}) }}
           onClick={toggleEditMode}
         >
           Edit
