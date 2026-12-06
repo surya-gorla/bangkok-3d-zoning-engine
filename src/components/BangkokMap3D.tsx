@@ -273,6 +273,23 @@ function createHandleElement(kind: 'vertex' | 'midpoint'): HTMLDivElement {
 }
 
 function installStyleLayers(map: maplibregl.Map): void {
+  // Hide any basemap-supplied 3D building extrusion layer (e.g. OpenFreeMap Liberty's
+  // built-in `building-3d`) so it never double-renders or ghosts through the active
+  // redevelopment parcel; our managed `osm-3d-buildings` + `sw38-osm-buildings-3d`
+  // layers own 3D context cleanly.
+  const styleLayers = map.getStyle()?.layers ?? [];
+  for (const layer of styleLayers) {
+    if (
+      layer.type === 'fill-extrusion' &&
+      layer.id !== BUILDING_LAYER_ID &&
+      layer.id !== SW38_BUILDINGS_LAYER_ID &&
+      layer.id !== MASSING_3D_LAYER &&
+      layer.id !== ENVELOPE_3D_LAYER
+    ) {
+      map.setLayoutProperty(layer.id, 'visibility', 'none');
+    }
+  }
+
   if (!map.getLayer(BUILDING_LAYER_ID)) {
     const sourceId = findBuildingSource(map);
     if (sourceId) {
