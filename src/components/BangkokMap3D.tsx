@@ -944,6 +944,19 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     });
     resizeObserver.observe(container);
 
+    const syncCityBuildingLayer = (): void => {
+      if (!map.getLayer(BUILDING_LAYER_ID)) return;
+      const c = map.getCenter();
+      const insideSw38Bundle =
+        Math.abs(c.lng - DEFAULT_CENTER[0]) < 0.003 &&
+        Math.abs(c.lat - DEFAULT_CENTER[1]) < 0.0029;
+      const showCity = buildingsVisibleRef.current && (!map.getLayer(SW38_BUILDINGS_LAYER_ID) || !insideSw38Bundle);
+      map.setLayoutProperty(BUILDING_LAYER_ID, 'visibility', showCity ? 'visible' : 'none');
+      if (showCity) {
+        map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-opacity', 0.72);
+      }
+    };
+
     const onStyleLoad = (): void => {
       styleReady = true;
       if (fallbackTimer !== null) {
@@ -963,21 +976,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
           buildingsVisibleRef.current ? 'visible' : 'none',
         );
       }
-      if (map.getLayer(BUILDING_LAYER_ID)) {
-        // Keep the OpenFreeMap 3D context alive outside the bundled SW38
-        // coverage: inside SW38 the richer local footprints draw on top at a
-        // subtle opacity (no z-fighting), outside it the city still renders.
-        map.setLayoutProperty(
-          BUILDING_LAYER_ID,
-          'visibility',
-          buildingsVisibleRef.current ? 'visible' : 'none',
-        );
-        map.setPaintProperty(
-          BUILDING_LAYER_ID,
-          'fill-extrusion-opacity',
-          map.getLayer(SW38_BUILDINGS_LAYER_ID) ? 0.3 : 0.72,
-        );
-      }
+      syncCityBuildingLayer();
       updateParcelData(
         map,
         openRing(propsRef.current.parcelRing),
@@ -1007,6 +1006,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     }, 2000);
 
     map.on('style.load', onStyleLoad);
+    map.on('moveend', syncCityBuildingLayer);
     map.on('error', () => {
       if (!styleReady) {
         styleReady = true;
@@ -1178,16 +1178,15 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       );
     }
     if (map.getLayer(BUILDING_LAYER_ID)) {
-      map.setLayoutProperty(
-        BUILDING_LAYER_ID,
-        'visibility',
-        buildingsVisible ? 'visible' : 'none',
-      );
-      map.setPaintProperty(
-        BUILDING_LAYER_ID,
-        'fill-extrusion-opacity',
-        map.getLayer(SW38_BUILDINGS_LAYER_ID) ? 0.3 : 0.72,
-      );
+      const c = map.getCenter();
+      const insideSw38Bundle =
+        Math.abs(c.lng - DEFAULT_CENTER[0]) < 0.003 &&
+        Math.abs(c.lat - DEFAULT_CENTER[1]) < 0.0029;
+      const showCity = buildingsVisible && (!map.getLayer(SW38_BUILDINGS_LAYER_ID) || !insideSw38Bundle);
+      map.setLayoutProperty(BUILDING_LAYER_ID, 'visibility', showCity ? 'visible' : 'none');
+      if (showCity) {
+        map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-opacity', 0.72);
+      }
     }
   }, [buildingsVisible]);
 
