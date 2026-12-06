@@ -407,14 +407,105 @@ function installStyleLayers(map: maplibregl.Map): void {
   }
 }
 
+function pointInRingLngLat(pt: LngLat, ring: LngLat[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i]![0];
+    const yi = ring[i]![1];
+    const xj = ring[j]![0];
+    const yj = ring[j]![1];
+    const intersect =
+      yi > pt[1] !== yj > pt[1] &&
+      pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi + 1e-18) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function segmentsCrossLngLat(a: LngLat, b: LngLat, c: LngLat, d: LngLat): boolean {
+  const ccw = (p1: LngLat, p2: LngLat, p3: LngLat) =>
+    (p3[1] - p1[1]) * (p2[0] - p1[0]) > (p2[1] - p1[1]) * (p3[0] - p1[0]);
+  return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+}
+
+function buildingOverlapsParcel(buildingRing: number[][], parcelRing: LngLat[]): boolean {
+  if (parcelRing.length < 3 || buildingRing.length < 3) return false;
+  const pts: LngLat[] = buildingRing.map((c) => [c[0]!, c[1]!]);
+  // Fast bounding-box rejection
+  let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity;
+  for (const [x, y] of parcelRing) {
+    if (x < pMinX) pMinX = x;
+    if (x > pMaxX) pMaxX = x;
+    if (y < pMinY) pMinY = y;
+    if (y > pMaxY) pMaxY = y;
+  }
+  let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity;
+  let cx = 0, cy = 0;
+  for (const [x, y] of pts) {
+    if (x < bMinX) bMinX = x;
+    if (x > bMaxX) bMaxX = x;
+    if (y < bMinY) bMinY = y;
+    if (y > bMaxY) bMaxY = y;
+    cx += x;
+    cy += y;
+  }
+  if (bMaxX < pMinX || bMinX > pMaxX || bMaxY < pMinY || bMinY > pMaxY) return false;
+  if (pointInRingLngLat([cx / pts.length, cy / pts.length], parcelRing)) return true;
+  for (const p of pts) {
+    if (pointInRingLngLat(p, parcelRing)) return true;
+  }
+  for (const p of parcelRing) {
+    if (pointInRingLngLat(p, pts)) return true;
+  }
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    for (let j = 0; j < parcelRing.length; j++) {
+      const c = parcelRing[j]!;
+      const d = parcelRing[(j + 1) % parcelRing.length]!;
+      if (segmentsCrossLngLat(a, b, c, d)) return true;
+    }
+  }
+  return false;
+}
+
+function buildFilteredContextGeoJson(
+  parcelRing: LngLat[],
+  hideOverlapping: boolean,
+): FeatureCollection {
+  const raw = sw38Context as unknown as FeatureCollection;
+  if (!hideOverlapping || parcelRing.length < 3) return raw;
+  return {
+    type: 'FeatureCollection',
+    features: raw.features.filter((feature) => {
+      if (feature.properties?.['kind'] !== 'building') return true;
+      if (feature.geometry.type !== 'Polygon') return true;
+      const outer = feature.geometry.coordinates[0];
+      if (!outer) return true;
+      return !buildingOverlapsParcel(outer, parcelRing);
+    }),
+  };
+}
+
+function updateContextForParcel(
+  map: maplibregl.Map,
+  parcelRing: LngLat[],
+  hideOverlapping: boolean,
+): void {
+  const source = map.getSource(SW38_CONTEXT_SOURCE) as maplibregl.GeoJSONSource | undefined;
+  if (!source) return;
+  source.setData(buildFilteredContextGeoJson(parcelRing, hideOverlapping));
+}
+
 function installSw38ContextLayers(
   map: maplibregl.Map,
   hidePresetParcelBuildings: boolean,
+  activeParcelRing: LngLat[] = [],
 ): void {
   if (!map.getSource(SW38_CONTEXT_SOURCE)) {
     map.addSource(SW38_CONTEXT_SOURCE, {
       type: 'geojson',
-      data: sw38Context as unknown as FeatureCollection,
+      data: buildFilteredContextGeoJson(activeParcelRing, hidePresetParcelBuildings),
     });
   }
 
@@ -816,6 +907,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       installSw38ContextLayers(
         map,
         propsRef.current.hidePresetParcelBuildings ?? true,
+        openRing(propsRef.current.parcelRing),
       );
       if (map.getLayer(SW38_BUILDINGS_LAYER_ID)) {
         map.setLayoutProperty(
@@ -908,10 +1000,11 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     const map = mapRef.current;
     if (!map) return;
     updateParcelData(map, ring, frontageEdgeIndices ?? []);
+    updateContextForParcel(map, ring, hidePresetParcelBuildings);
     rebuildParcelMarkers(map, ring, markersRef.current, {
       onParcelChange: (next) => callbacksRef.current.onParcelChange?.(next),
     });
-  }, [ring, frontageEdgeIndices]);
+  }, [ring, frontageEdgeIndices, hidePresetParcelBuildings]);
 
   useEffect(() => {
     drawModeRef.current = drawMode;
