@@ -554,10 +554,12 @@ export function clipPolygonByHalfPlane(
 /** Exact boolean intersection of two polygon sets. */
 export function intersectPolygonSets(a: Polygon2D[], b: Polygon2D[]): Polygon2D[] {
   if (a.length === 0 || b.length === 0) return [];
-  const clipped = intersection(
-    a.map(polygonToClippingGeom) as unknown as ClippingMultiPolygon,
-    ...(b.map(polygonToClippingGeom) as unknown as ClippingMultiPolygon[]),
-  );
+  // Each SET is one multi-polygon operand. Passing every polygon of `b` as a
+  // separate operand would require a point to lie in ALL disjoint lobes of
+  // `b` at once, which erases valid upper floors on split/concave parcels.
+  const multiA = a.map(polygonToClippingGeom) as ClippingMultiPolygon;
+  const multiB = b.map(polygonToClippingGeom) as ClippingMultiPolygon;
+  const clipped = intersection(multiA, multiB);
   return multiPolygonToPolygons(clipped).filter((p) => polygonArea(p) >= SLIVER_AREA_SQM);
 }
 

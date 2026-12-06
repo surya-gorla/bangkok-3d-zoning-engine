@@ -698,3 +698,45 @@ describe('legal mutation tests (off-by-one comparator flips)', () => {
     ).toBe('SATISFIED');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Hostile-review engine regressions
+// ---------------------------------------------------------------------------
+
+describe('hostile-review engine regressions', () => {
+  it('counts zero fitting designs when the plot has no frontage', () => {
+    const snapshot = compileFeasibility(
+      baseInputs({ frontageEdgeIndices: [], roadWidthM: 12 }),
+      7,
+    );
+    expect(snapshot.fittingScenarioPlayIds).toHaveLength(0);
+    for (const play of allPlayEvaluations(snapshot)) {
+      expect(play.scenarioVerdict).not.toBe('SATISFIED');
+    }
+  });
+
+  it('separates statutory zone FAR (7.0:1) from achieved FAR and the strategy cap', () => {
+    const snapshot = compileFeasibility(baseInputs(), 1);
+    const playB = snapshot.concepts.playB;
+    expect(playB.statutoryBaseFarRatio).toBe(7.0);
+    expect(playB.statutoryZoneFarAreaSqm).toBeCloseTo(snapshot.plotAreaSqm * 7, 6);
+    expect(playB.achievedFarRatio).toBeCloseTo(
+      playB.concept.ledger.modeledFarAreaSqm / snapshot.plotAreaSqm,
+      9,
+    );
+    // Play B is capped at 9,999 m², not at the 7.0:1 zone base.
+    expect(playB.strategyCapFarAreaSqm).toBe(9999);
+    expect(playB.strategyCapFarAreaSqm).not.toBe(playB.statutoryZoneFarAreaSqm);
+  });
+
+  it('points every MR 33 rule URL directly at the Royal Gazette ASA PDF', () => {
+    const snapshot = compileFeasibility(baseInputs(), 1);
+    const mr33Rules = snapshot.concepts.playA.rules.filter((r) =>
+      r.id.startsWith('MR33-'),
+    );
+    expect(mr33Rules.length).toBeGreaterThan(0);
+    for (const r of mr33Rules) {
+      expect(r.url).toBe('https://download.asa.or.th/03media/04law/cba/mr/mr35-33-upd69.pdf');
+    }
+  });
+});

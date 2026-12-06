@@ -22,7 +22,7 @@ export interface PresetOption {
   meta?: string;
 }
 
-export type ScenarioFit = 'FITS' | 'BLOCKED' | 'UNVIABLE';
+export type ScenarioFit = 'FITS' | 'CONDITIONAL' | 'BLOCKED' | 'UNVIABLE';
 
 export interface ConceptOption {
   id: string;
@@ -43,7 +43,8 @@ export interface ConceptOption {
 export interface AreaLedgerView {
   plotAreaSqm: number;
   plotAreaSqWah: number;
-  statutoryFar: number | null;
+  statutoryBaseFar: number;
+  achievedFar: number;
   modeledFarGfaSqm: number;
   sellableAreaSqm: number;
   /** True when the sellable figure rests on an efficiency assumption. */
@@ -51,6 +52,8 @@ export interface AreaLedgerView {
   openSpaceSqm: number;
   openSpacePctOfPlot: number;
   openSpacePctOfGfa: number | null;
+  /** True when open space is only a modeled ground residual, not yet qualified. */
+  openSpaceIsModeledResidual?: boolean;
 }
 
 export interface DeveloperSummary {
@@ -95,6 +98,12 @@ export interface SidebarProps {
   onPermeableFireSurfaceChange: (permeable: boolean) => void;
   applyFullFrontStrip12m: boolean;
   onApplyFullFrontStrip12mChange: (apply: boolean) => void;
+  /** True when the parcel ring self-intersects (bowtie). */
+  geometryInvalid?: boolean | undefined;
+  /** Human diagnostic shown when geometry is invalid. */
+  geometryWarning?: string | undefined;
+  /** Why the active concept is not buildable (e.g. sliver parcel). */
+  unviableReason?: string | undefined;
   summary: DeveloperSummary;
   concepts: ConceptOption[];
   /** Count of plays whose concrete scenario fits under the stated inputs. */
@@ -137,12 +146,14 @@ const bindingLabel: Record<BindingStatus, string> = {
 
 const fitLabel: Record<ScenarioFit, string> = {
   FITS: 'Fits',
+  CONDITIONAL: 'Conditional',
   BLOCKED: 'Blocked',
   UNVIABLE: 'Unviable',
 };
 
 const fitPill: Record<ScenarioFit, string> = {
   FITS: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  CONDITIONAL: 'border-amber-200 bg-amber-50 text-amber-700',
   BLOCKED: 'border-rose-200 bg-rose-50 text-rose-700',
   UNVIABLE: 'border-[#dddddd] bg-[#f7f8fa] text-[#6a6a6a]',
 };
@@ -350,6 +361,9 @@ export function FeasibilitySidebar(props: SidebarProps) {
     onPermeableFireSurfaceChange,
     applyFullFrontStrip12m,
     onApplyFullFrontStrip12mChange,
+    geometryInvalid = false,
+    geometryWarning,
+    unviableReason,
     summary,
     concepts,
     fittingConceptCount,
@@ -450,6 +464,22 @@ export function FeasibilitySidebar(props: SidebarProps) {
             </span>
           }
         >
+          {geometryInvalid ? (
+            <div
+              role="alert"
+              data-testid="geometry-invalid-banner"
+              className="border-b border-rose-200 bg-rose-50 px-3 py-2 text-[10px] leading-4 text-rose-800"
+            >
+              <p className="font-semibold">
+                {geometryWarning ??
+                  'Invalid self-intersecting parcel — drag vertices to remove crossing edges'}
+              </p>
+              <p className="mt-0.5">
+                Area, FAR and yield claims are suppressed. Compliance is suspended until
+                the parcel geometry is valid.
+              </p>
+            </div>
+          ) : null}
           <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,0.8fr)_minmax(0,0.85fr)_auto] items-center gap-1.5 border-b border-black/[0.055] bg-[#f7f8fa] px-2.5 py-1 text-[8px] font-semibold uppercase tracking-[0.08em] text-[#929292]">
             <span>Concept</span>
             <span className="text-right">Floors · H</span>
@@ -489,23 +519,51 @@ export function FeasibilitySidebar(props: SidebarProps) {
             })}
           </div>
 
+          {!geometryInvalid && unviableReason ? (
+            <div
+              data-testid="unviable-reason"
+              className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-4 text-amber-900"
+            >
+              Not buildable: {unviableReason}
+            </div>
+          ) : null}
+
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-black/[0.055] px-3 py-2.5">
             <LedgerCell
               label="Plot Area"
-              value={formatSqm(ledger.plotAreaSqm)}
-              secondary={`${oneDecimalFormat.format(ledger.plotAreaSqWah)} sq.wah`}
+              value={geometryInvalid ? '—' : formatSqm(ledger.plotAreaSqm)}
+              secondary={
+                geometryInvalid
+                  ? undefined
+                  : `${oneDecimalFormat.format(ledger.plotAreaSqWah)} sq.wah`
+              }
             />
-            <LedgerCell label="Statutory FAR" value={formatFar(ledger.statutoryFar)} />
-            <LedgerCell label="FAR-Counted Area" value={formatSqm(ledger.modeledFarGfaSqm)} />
+            <LedgerCell label="Zone Base FAR" value={formatFar(ledger.statutoryBaseFar)} />
+            <LedgerCell
+              label="Achieved FAR"
+              value={geometryInvalid ? '—' : formatFar(ledger.achievedFar)}
+            />
+            <LedgerCell
+              label="FAR-Counted Area"
+              value={geometryInvalid ? '—' : formatSqm(ledger.modeledFarGfaSqm)}
+            />
             <LedgerCell
               label="Est. Sellable"
-              value={formatSqm(ledger.sellableAreaSqm)}
+              value={geometryInvalid ? '—' : formatSqm(ledger.sellableAreaSqm)}
               tag={ledger.sellableIsAssumption ? 'Assumption' : undefined}
             />
             <LedgerCell
-              label="Qualifying Open Space"
-              value={formatSqm(ledger.openSpaceSqm)}
-              secondary={`${formatPct(ledger.openSpacePctOfPlot)} plot`}
+              label={
+                ledger.openSpaceIsModeledResidual
+                  ? 'Modeled ground residual'
+                  : 'Qualifying Open Space'
+              }
+              value={geometryInvalid ? '—' : formatSqm(ledger.openSpaceSqm)}
+              secondary={
+                geometryInvalid
+                  ? undefined
+                  : `${formatPct(ledger.openSpacePctOfPlot)} plot`
+              }
               wide
             />
           </dl>
@@ -630,6 +688,11 @@ export function FeasibilitySidebar(props: SidebarProps) {
                 onChange={onApplyFullFrontStrip12mChange}
                 icon={<Ruler className="h-3 w-3" aria-hidden="true" />}
               />
+              {!applyFullFrontStrip12m ? (
+                <p className="pb-2 pl-5 text-[9px] leading-4 text-rose-700">
+                  Testing 6 m front strip — violates BMA cl.52(6) for &gt; 3 storeys
+                </p>
+              ) : null}
             </div>
           </div>
         </SectionCard>

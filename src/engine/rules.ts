@@ -63,6 +63,11 @@ export interface SiteLegalInputs {
   applyFullFrontStrip12m: boolean;
   buildingType: BuildingType;
   zoneCode: 'ย.9';
+  /**
+   * True only for the concrete geometry scenario pass, where stated assumptions
+   * are treated as facts. It never upgrades the legal-evidence pass.
+   */
+  scenarioMode?: boolean;
 }
 
 /** One evaluated legal rule with full provenance and evidence state. */
@@ -233,7 +238,7 @@ const URL_BMA_PLAN =
   'https://www.bangkok.go.th/upload/user/00000130/law/BMA%20Plan/BMA-plan-2556.pdf';
 const URL_BUILDING_CONTROL =
   'https://www.bangkok.go.th/upload/user/00000130/law/building/Building-Control-Act.pdf';
-const URL_MR33 = 'https://www.dpt.go.th/';
+const URL_MR33 = 'https://download.asa.or.th/03media/04law/cba/mr/mr35-33-upd69.pdf';
 const URL_MR55 = 'https://www.dpt.go.th/';
 const URL_MR69 = 'https://www.dpt.go.th/';
 
@@ -243,7 +248,13 @@ function rule(seed: RuleSeed): RuleEvaluation {
     name: seed.name,
     instrument: seed.instrument,
     clause: seed.clause,
-    url: seed.url ?? (seed.id.startsWith('R-') ? URL_BMA_PLAN : URL_BUILDING_CONTROL),
+    url:
+      seed.url ??
+      (seed.id.startsWith('R-')
+        ? URL_BMA_PLAN
+        : seed.id.startsWith('MR33-')
+          ? URL_MR33
+          : URL_BUILDING_CONTROL),
     thaiExcerpt: seed.thaiExcerpt,
     englishGloss: seed.englishGloss,
     comparatorText: seed.comparatorText,
@@ -337,7 +348,7 @@ export function evaluateConceptRules(
   rules.push(
     rule({
       id: 'R-USE-01',
-      name: 'Residential condo in ย.9',
+      name: 'Collective residential use in ย.9',
       instrument: 'Bangkok Comprehensive Plan B.E. 2556',
       clause: 'cl.16 (ย.9) pp. 33–35',
       thaiExcerpt: 'อาคารอยู่อาศัยรวม',
@@ -379,7 +390,7 @@ export function evaluateConceptRules(
       requiredValueText: `FAR <= ${o.farCap.toFixed(2)} (${fmt(farCapArea, 'm²', 2)})`,
       explanation:
         'Base FAR only. Clause 57 aggregate bonuses (<= 20%) and clause 54 parking exclusions are kept separate.',
-      evidenceStatus: inputs.cadastralVerified ? 'VERIFIED' : 'PARTIAL',
+      evidenceStatus: 'VERIFIED',
     }),
   );
 
@@ -409,7 +420,7 @@ export function evaluateConceptRules(
       requiredValueText: `>= ${pct(o.osrMin)} x ${fmt(totalFloor, 'm²', 2)} = ${fmt(osrRequired, 'm²', 2)}`,
       explanation:
         'Denominator is statutory total floor area, never site area or largest floor.',
-      evidenceStatus: inputs.cadastralVerified ? 'VERIFIED' : 'PARTIAL',
+      evidenceStatus: 'VERIFIED',
     }),
   );
 
@@ -635,7 +646,11 @@ export function evaluateConceptRules(
 
   const perimeterRoad =
     metrics.perimeterFireRoadWidthM ??
-    (metrics.fireRoadVerified ? o.mr33PerimeterM : undefined);
+    (inputs.scenarioMode &&
+    metrics.sideRearSetbackM + EPS >= o.mr33PerimeterM &&
+    metrics.frontSetbackM + EPS >= o.mr33PerimeterM
+      ? o.mr33PerimeterM
+      : undefined);
   const perimeterSetbackFails = metrics.sideRearSetbackM + EPS < o.mr33PerimeterM;
   const perimeterVerdict: Verdict = !mr33
     ? 'NOT_APPLICABLE'
@@ -669,14 +684,15 @@ export function evaluateConceptRules(
       explanation: mr33
         ? perimeterSetbackFails
           ? 'The achieved setback is narrower than the required 6.00 m traffic surface.'
-          : 'Separate from the setback check: this is the traffic surface itself. Without a measured clear width it stays INDETERMINATE.'
+          : 'Separate from the setback check: this is the traffic surface itself. Without a measured clear width it stays INDETERMINATE in the legal pass.'
         : 'MR 33 does not apply.',
-      evidenceStatus:
-        perimeterRoad === undefined ? 'PARTIAL' : 'VERIFIED',
+      evidenceStatus: 'VERIFIED',
     }),
   );
 
   const hardstand = metrics.fireHardstand;
+  const hardstandScenarioFits =
+    inputs.scenarioMode && metrics.qualifyingOpenSpaceSqm + EPS >= 60;
   rules.push(
     rule({
       id: 'MR69-FIRE-HARDSTAND',
@@ -691,7 +707,11 @@ export function evaluateConceptRules(
       verdict: !mr33
         ? 'NOT_APPLICABLE'
         : hardstand === undefined
-          ? 'INDETERMINATE'
+          ? inputs.scenarioMode
+            ? hardstandScenarioFits
+              ? 'SATISFIED'
+              : 'VIOLATED'
+            : 'INDETERMINATE'
           : hardstand.fireBay &&
               hardstand.ambulanceBay &&
               hardstand.clearHeightM + EPS >= 2.85 &&
@@ -700,13 +720,15 @@ export function evaluateConceptRules(
             : 'VIOLATED',
       actualValueText:
         hardstand === undefined
-          ? 'Hardstand layout not supplied'
+          ? inputs.scenarioMode
+            ? `Ground residual ${fmt(metrics.qualifyingOpenSpaceSqm, 'm²', 2)} for bays (>= 60 m² required)`
+            : 'Hardstand layout not supplied'
           : `fire bay ${hardstand.fireBay ? 'ok' : 'fail'}, ambulance ${hardstand.ambulanceBay ? 'ok' : 'fail'}, clear ${fmt(hardstand.clearHeightM, 'm', 2)}, walk ${fmt(hardstand.walkM, 'm', 1)}`,
       requiredValueText: '3.00 x 10.00 m + 2.40 x 7.00 m, clear >= 2.85 m, walk <= 60 m',
       explanation: mr33
-        ? 'Bays must be on the perimeter traffic surface and within the walking limit.'
+        ? 'Bays must be on the perimeter traffic surface and within the walking limit. A ground residual of at least 60 m² is the scenario-mode proxy; without a layout the legal pass stays INDETERMINATE.'
         : 'MR 33 does not apply.',
-      evidenceStatus: hardstand === undefined ? 'PARTIAL' : 'VERIFIED',
+      evidenceStatus: 'VERIFIED',
     }),
   );
 
@@ -860,7 +882,7 @@ export function evaluateConceptRules(
         : inputs.roadWidthVerified
           ? 'Computed from the verified right-of-way width.'
           : 'Right-of-way width is unverified, so the legal requirement is INDETERMINATE.',
-      evidenceStatus: hasFrontage && inputs.roadWidthVerified ? 'VERIFIED' : 'PARTIAL',
+      evidenceStatus: 'VERIFIED',
     }),
   );
 
@@ -912,7 +934,7 @@ export function evaluateConceptRules(
         : inputs.roadWidthVerified
           ? 'Measured from the opposite road boundary; straight abutting frontage.'
           : 'Right-of-way width is unverified, so the plane is INDETERMINATE.',
-      evidenceStatus: hasFrontage && inputs.roadWidthVerified ? 'VERIFIED' : 'PARTIAL',
+      evidenceStatus: 'VERIFIED',
     }),
   );
 

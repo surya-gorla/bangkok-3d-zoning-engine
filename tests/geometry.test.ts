@@ -6,6 +6,7 @@ import {
   detectSelfIntersection,
   edgeLength,
   insetPolygonByEdgeDistances,
+  intersectPolygonSets,
   isPolygonContainedIn,
   normalizeRing,
   normalizeRingWithFrontage,
@@ -13,6 +14,8 @@ import {
   polygonArea,
   signedArea,
   subtractPolygons,
+  generateConceptDesign,
+  type ConceptSpec,
   type LngLat,
   type Point2D,
   type Polygon2D,
@@ -430,5 +433,86 @@ describe('half-plane clipping and exact containment', () => {
     const remaining = subtractPolygons(subject, [clip]);
     expect(remaining).toHaveLength(1);
     expect(polygonArea(remaining[0]!)).toBeCloseTo(400 - 100, 6);
+  });
+});
+
+describe('intersectPolygonSets on split / disjoint lobes', () => {
+  // Two 30 x 30 lobes joined by a 4 m neck.
+  const TWO_LOBE_RING: Ring2D = [
+    [0, 0],
+    [30, 0],
+    [30, 10],
+    [34, 10],
+    [34, 0],
+    [64, 0],
+    [64, 30],
+    [34, 30],
+    [34, 14],
+    [30, 14],
+    [30, 30],
+    [0, 30],
+  ];
+
+  it('keeps both disjoint lobes instead of requiring a point in all of them', () => {
+    const cover = toPolygon([
+      [0, 0],
+      [64, 0],
+      [64, 30],
+      [0, 30],
+    ]);
+    const left = toPolygon([
+      [0, 0],
+      [30, 0],
+      [30, 30],
+      [0, 30],
+    ]);
+    const right = toPolygon([
+      [34, 0],
+      [64, 0],
+      [64, 30],
+      [34, 30],
+    ]);
+
+    const both = intersectPolygonSets([cover], [left, right]);
+    expect(both).toHaveLength(2);
+    const total = both.reduce((sum, poly) => sum + polygonArea(poly), 0);
+    expect(total).toBeCloseTo(1800, 6);
+  });
+
+  it('keeps upper floor plates above 22.4 m on the 2-lobe parcel', () => {
+    const spec: ConceptSpec = {
+      id: 'two-lobe',
+      name: 'Two-lobe regression',
+      strategyTag: 'test',
+      summary: 'Split-lobe intersection regression',
+      envelopeInput: {
+        parcelLocal: TWO_LOBE_RING,
+        frontageEdgeIndices: [0],
+        frontSetbackM: 1,
+        sideRearSetbackM: 1,
+        maxHeightM: 40,
+        // The two 4 m neck edges are constrained by a sloped plane, so the
+        // parcel pinches into two disjoint lobes at upper floors only.
+        slopedPlane: {
+          frontageEdgeIndices: [2, 8],
+          roadWidthM: 0,
+          slopeRatio: 2,
+        },
+        heightBands: [
+          { minZ: 0, maxZ: 22.4, frontSetbackM: 1, sideRearSetbackM: 1 },
+          { minZ: 22.4, maxZ: 40, frontSetbackM: 1, sideRearSetbackM: 1 },
+        ],
+      },
+      maxFarAreaSqm: null,
+      minOpenSpaceRatioOfPlot: 0,
+      minOsrOfFar: 0,
+      floorToFloorM: 3,
+      sellableEfficiencyRatio: 0.7,
+      kind: 'tower',
+    };
+
+    const concept = generateConceptDesign(spec);
+    expect(concept.viable).toBe(true);
+    expect(concept.floors.some((floor) => floor.zBase >= 22.4 - 1e-9)).toBe(true);
   });
 });

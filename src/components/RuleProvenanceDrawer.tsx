@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import type { BindingStatus, Verdict } from '../engine/types';
 
@@ -38,13 +38,6 @@ const bindingStyle: Record<BindingStatus, string> = {
   SLACK: 'border-[#dddddd] bg-white text-[#6a6a6a]',
 };
 
-const verdictLabel: Record<Verdict, string> = {
-  SATISFIED: 'Satisfied',
-  VIOLATED: 'Violated',
-  INDETERMINATE: 'Indeterminate',
-  NOT_APPLICABLE: 'N/A',
-};
-
 function bindingLabel(status: BindingStatus): string {
   return status === 'TIED_BINDING' ? 'Tied binding' : status === 'BINDING' ? 'Binding' : 'Slack';
 }
@@ -62,13 +55,46 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
  * comparator, actual vs required values and the Royal Gazette citation.
  */
 export function RuleProvenanceDrawer({ open, rule, onClose }: RuleProvenanceDrawerProps) {
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector =
+      'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const focusable = Array.from(
+        panel.querySelectorAll<HTMLElement>(focusableSelector),
+      ).filter((element) => element.offsetParent !== null);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    closeButtonRef.current?.focus();
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      previouslyFocused?.focus();
+    };
   }, [open, onClose]);
 
   if (!open || !rule) return null;
@@ -88,7 +114,10 @@ export function RuleProvenanceDrawer({ open, rule, onClose }: RuleProvenanceDraw
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-[#dddddd] bg-white shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
+      <div
+        ref={panelRef}
+        className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-[#dddddd] bg-white shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
+      >
         <header className="flex items-start justify-between gap-3 border-b border-[#dddddd] bg-[#f7f8fa] px-4 py-3">
           <div className="min-w-0">
             <h2
@@ -102,6 +131,7 @@ export function RuleProvenanceDrawer({ open, rule, onClose }: RuleProvenanceDraw
             </p>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             data-testid="rule-drawer-close"
@@ -116,7 +146,7 @@ export function RuleProvenanceDrawer({ open, rule, onClose }: RuleProvenanceDraw
           <span
             className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${verdictStyle[rule.verdict]}`}
           >
-            {verdictLabel[rule.verdict]}
+            Verdict: {rule.verdict}
           </span>
           <span
             className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${bindingStyle[rule.bindingStatus]}`}
@@ -131,7 +161,7 @@ export function RuleProvenanceDrawer({ open, rule, onClose }: RuleProvenanceDraw
                 : 'border-amber-200 bg-amber-50 text-amber-700'
             }`}
           >
-            Rule Clause: {clauseEvidence}
+            Clause: {clauseEvidence}
           </span>
           <span
             data-testid="site-fact-evidence"
@@ -172,15 +202,35 @@ export function RuleProvenanceDrawer({ open, rule, onClose }: RuleProvenanceDraw
               <dt className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#929292]">
                 Actual
               </dt>
-              <dd className="mt-0.5 truncate font-mono text-[12px] font-semibold text-[#222222]" data-numeric>
-                {rule.actual}
+              <dd
+                className="mt-0.5 break-words whitespace-normal font-mono text-[12px] font-semibold text-[#222222]"
+                data-numeric
+              >
+                {rule.actual.includes('; ') ? (
+                  <ul className="space-y-1">
+                    {rule.actual
+                      .split('; ')
+                      .map((part) => part.trim())
+                      .filter((part) => part.length > 0)
+                      .map((part, index) => (
+                        <li key={`${index}-${part}`} className="break-words whitespace-normal">
+                          {part}
+                        </li>
+                      ))}
+                  </ul>
+                ) : (
+                  rule.actual
+                )}
               </dd>
             </div>
             <div className="min-w-0 rounded-md border border-[#dddddd] bg-white p-2.5">
               <dt className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#929292]">
                 Required
               </dt>
-              <dd className="mt-0.5 truncate font-mono text-[12px] font-semibold text-[#222222]" data-numeric>
+              <dd
+                className="mt-0.5 break-words whitespace-normal font-mono text-[12px] font-semibold text-[#222222]"
+                data-numeric
+              >
                 {rule.required}
               </dd>
             </div>

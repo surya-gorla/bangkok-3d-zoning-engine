@@ -81,7 +81,7 @@ export const SW38_PLACE_PRESET: PresetParcel = {
  */
 export const SUKHUMVIT_12M_TOWER_PRESET: PresetParcel = {
   id: 'sukhumvit-12m-tower',
-  name: 'Sukhumvit 38/36 corner (12 m road, L-shape)',
+  name: 'Illustrative ย.9 L-plot (12 m road)',
   description:
     'Illustrative ย.9 concave L-shaped corner scenario (~3,276 m²) on the real Sukhumvit ' +
     'Soi 38/36 grid. With an assumed 12 m road, high-rise is unlocked and the concave ' +

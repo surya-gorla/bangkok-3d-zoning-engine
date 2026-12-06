@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import BangkokMap3D, {
   type FloorPlate as MapFloorPlate,
 } from './components/BangkokMap3D';
@@ -65,6 +65,23 @@ function siteFromPreset(preset: PresetParcel, revision: number): SiteState {
   };
 }
 
+function inputsFromSite(site: SiteState): SiteLegalInputs {
+  return {
+    parcelWgs84: site.ring,
+    frontageEdgeIndices: site.frontage,
+    roadName: site.roadName,
+    roadWidthM: site.roadWidthM,
+    roadWidthVerified: site.roadWidthVerified,
+    roadContinuityVerified: site.roadContinuityVerified,
+    fireCorridorWidthM: site.fireCorridorWidthM,
+    cadastralVerified: site.cadastralVerified,
+    permeableFireSurface: site.permeableFireSurface,
+    applyFullFrontStrip12m: site.applyFullFrontStrip12m,
+    buildingType: site.buildingType,
+    zoneCode: 'ย.9',
+  };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Compiler-output -> view-model mapping (no legal math here)                  */
 /* -------------------------------------------------------------------------- */
@@ -105,7 +122,8 @@ function pickDefaultConcept(snapshot: FeasibilitySnapshot): string {
 function scenarioFitFor(evaluation: ConceptEvaluation): ScenarioFit {
   if (!evaluation.concept.viable || evaluation.concept.floorCount <= 0) return 'UNVIABLE';
   if (evaluation.scenarioVerdict === 'VIOLATED') return 'BLOCKED';
-  return 'FITS';
+  if (evaluation.scenarioVerdict === 'INDETERMINATE') return 'CONDITIONAL';
+  return evaluation.scenarioVerdict === 'SATISFIED' ? 'FITS' : 'CONDITIONAL';
 }
 
 function toConceptOption(
@@ -125,7 +143,10 @@ function toConceptOption(
   };
 }
 
-function buildSummary(evaluation: ConceptEvaluation): DeveloperSummary {
+function buildSummary(
+  evaluation: ConceptEvaluation,
+  siteEvidenceVerified: boolean,
+): DeveloperSummary {
   const { concept, rules, overallVerdict } = evaluation;
   const ledger = concept.ledger;
   const violated = rules.filter((rule) => rule.verdict === 'VIOLATED');
@@ -159,16 +180,15 @@ function buildSummary(evaluation: ConceptEvaluation): DeveloperSummary {
     ledger: {
       plotAreaSqm: ledger.plotAreaSqm,
       plotAreaSqWah: ledger.plotAreaSqWah,
-      statutoryFar:
-        ledger.statutoryMaxFarAreaSqm !== null && ledger.plotAreaSqm > 0
-          ? ledger.statutoryMaxFarAreaSqm / ledger.plotAreaSqm
-          : null,
+      statutoryBaseFar: evaluation.statutoryBaseFarRatio,
+      achievedFar: evaluation.achievedFarRatio,
       modeledFarGfaSqm: ledger.modeledFarAreaSqm,
       sellableAreaSqm: ledger.estimatedSellableAreaSqm,
       sellableIsAssumption: true,
       openSpaceSqm: ledger.groundOpenSpaceSqm,
       openSpacePctOfPlot: ledger.groundOpenSpaceRatioPct,
       openSpacePctOfGfa: ledger.osrAgainstFarPct,
+      openSpaceIsModeledResidual: !siteEvidenceVerified,
     },
   };
 
@@ -225,41 +245,25 @@ function toFloorPlates(evaluation: ConceptEvaluation): MapFloorPlate[] {
 export default function App() {
   const [site, setSite] = useState<SiteState>(() => siteFromPreset(SW38_PLACE_PRESET, 1));
   const [drawMode, setDrawMode] = useState(false);
-  const [activeConceptId, setActiveConceptId] = useState('play-a-tower');
   /** True after Draw Mode commits a brand-new ring, until the user dismisses it. */
   const [frontageNotice, setFrontageNotice] = useState(false);
   /** Bumped only on preset switches so the map recenters without remounting on edits. */
   const [mapRevision, setMapRevision] = useState(0);
 
-  const inputs = useMemo<SiteLegalInputs>(
-    () => ({
-      parcelWgs84: site.ring,
-      frontageEdgeIndices: site.frontage,
-      roadName: site.roadName,
-      roadWidthM: site.roadWidthM,
-      roadWidthVerified: site.roadWidthVerified,
-      roadContinuityVerified: site.roadContinuityVerified,
-      fireCorridorWidthM: site.fireCorridorWidthM,
-      cadastralVerified: site.cadastralVerified,
-      permeableFireSurface: site.permeableFireSurface,
-      applyFullFrontStrip12m: site.applyFullFrontStrip12m,
-      buildingType: site.buildingType,
-      zoneCode: 'ย.9',
-    }),
-    [site],
-  );
+  const inputs = useMemo<SiteLegalInputs>(() => inputsFromSite(site), [site]);
 
   const snapshot = useMemo(
     () => compileFeasibility(inputs, site.revision),
     [inputs, site.revision],
   );
 
-  useEffect(() => {
-    setActiveConceptId(pickDefaultConcept(snapshot));
-  }, [snapshot]);
+  // Picked once on mount only. Later edits never silently jump the user's play;
+  // preset switches/resets explicitly re-pick inside their handlers.
+  const [activeConceptId, setActiveConceptId] = useState(() => pickDefaultConcept(snapshot));
 
   const activePlayKey = playKeyForConceptId(activeConceptId);
   const activeEvaluation = snapshot.concepts[activePlayKey];
+  const scenarioFit = scenarioFitFor(activeEvaluation);
   const legalEvidenceStatus: ConceptOption['evidenceStatus'] =
     site.roadWidthVerified && site.cadastralVerified ? 'VERIFIED' : 'INDETERMINATE';
 
@@ -272,7 +276,7 @@ export default function App() {
     if (site.presetId === 'custom') {
       options.push({
         id: 'custom',
-        name: 'Custom parcel (edited / drawn)',
+        name: 'Custom plot (modeled under ย.9 assumption)',
         meta: 'Unverified geometry',
       });
     }
@@ -287,7 +291,10 @@ export default function App() {
     ],
     [snapshot, legalEvidenceStatus],
   );
-  const summary = useMemo(() => buildSummary(activeEvaluation), [activeEvaluation]);
+  const summary = useMemo(
+    () => buildSummary(activeEvaluation, legalEvidenceStatus === 'VERIFIED'),
+    [activeEvaluation, legalEvidenceStatus],
+  );
   const ruleViews = useMemo(
     () => activeEvaluation.rules.map(toRuleCheckView),
     [activeEvaluation],
@@ -301,9 +308,13 @@ export default function App() {
   /* ----------------------------- Handlers -------------------------------- */
 
   const applyPreset = (preset: PresetParcel) => {
+    const nextSite = siteFromPreset(preset, site.revision + 1);
     setDrawMode(false);
     setFrontageNotice(false);
-    setSite((previous) => siteFromPreset(preset, previous.revision + 1));
+    setActiveConceptId(
+      pickDefaultConcept(compileFeasibility(inputsFromSite(nextSite), nextSite.revision)),
+    );
+    setSite(nextSite);
     setMapRevision((value) => value + 1);
   };
 
@@ -318,7 +329,7 @@ export default function App() {
     applyPreset(preset);
   };
 
-  const handleParcelChange = (ring: LngLat[]) => {
+  const handleParcelChange = (ring: LngLat[], nextFrontageEdgeIndices?: number[]) => {
     if (drawMode) {
       setDrawMode(false);
       setFrontageNotice(true);
@@ -335,7 +346,10 @@ export default function App() {
     setSite((previous) => ({
       ...previous,
       ring,
-      frontage: previous.frontage.filter((index) => index < ring.length),
+      frontage:
+        nextFrontageEdgeIndices !== undefined
+          ? nextFrontageEdgeIndices.filter((index) => index < ring.length)
+          : previous.frontage.filter((index) => index < ring.length),
       presetId: 'custom',
       revision: previous.revision + 1,
     }));
@@ -421,6 +435,17 @@ export default function App() {
           onPermeableFireSurfaceChange={handlePermeableFireSurfaceChange}
           applyFullFrontStrip12m={site.applyFullFrontStrip12m}
           onApplyFullFrontStrip12mChange={handleApplyFullFrontStrip12mChange}
+          geometryInvalid={snapshot.geometryDiagnostic.selfIntersecting}
+          geometryWarning={
+            snapshot.geometryDiagnostic.selfIntersecting
+              ? 'Invalid self-intersecting parcel — drag vertices to remove crossing edges'
+              : snapshot.geometryDiagnostic.warnings[0]
+          }
+          unviableReason={
+            activeEvaluation.concept.viable
+              ? undefined
+              : activeEvaluation.concept.unviableReason
+          }
           summary={summary}
           concepts={conceptOptions}
           fittingConceptCount={snapshot.fittingScenarioPlayIds.length}
@@ -448,6 +473,7 @@ export default function App() {
           activeConceptName={activeEvaluation.concept.name}
           activeConceptHeightM={activeEvaluation.concept.totalHeightM}
           activeConceptFloors={activeEvaluation.concept.floorCount}
+          activeConceptStatus={scenarioFit}
           onParcelChange={handleParcelChange}
           onToggleFrontageEdge={handleToggleFrontageEdge}
         />

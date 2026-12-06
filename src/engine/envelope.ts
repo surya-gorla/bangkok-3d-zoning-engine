@@ -17,7 +17,7 @@ import type { Polygon2D, Ring2D } from './types';
 /** Minimum slice/footprint area (m²) below which the envelope counts as collapsed. */
 export const ENVELOPE_MIN_AREA_SQM = 1e-2;
 /** Vertical sampling step (m) along an active sloped plane. */
-const SLOPED_PLANE_STEP_M = 3;
+const SLOPED_PLANE_STEP_M = 1.5;
 const Z_EPSILON = 1e-9;
 
 /**
@@ -307,7 +307,10 @@ export function computeAllowableEnvelope(input: EnvelopeRuleInput): EnvelopeResu
     if (zMax - zMin <= Z_EPSILON) continue;
 
     const zMid = (zMin + zMax) / 2;
-    const polygons = envelopeBetween(ring, working, zMid, zMin);
+    // Evaluate the sloped plane at the slice roof `zMax`: the setback grows with
+    // height, so this is the conservative upper bound that guarantees the whole
+    // prism [zMin, zMax] stays behind its own 1:2 plane.
+    const polygons = envelopeBetween(ring, working, zMid, zMax);
     const areaSqm = polygons.reduce((sum, poly) => sum + polygonArea(poly), 0);
 
     if (areaSqm < ENVELOPE_MIN_AREA_SQM) {

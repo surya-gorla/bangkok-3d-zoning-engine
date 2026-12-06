@@ -86,6 +86,14 @@ export interface ConceptEvaluation {
   /** Concrete geometry verdict treating stated assumptions as facts. */
   scenarioVerdict: Verdict;
   bindingRules: string[];
+  /** Statutory zone base FAR ratio (7.0:1 in ย.9), never the achieved ratio. */
+  statutoryBaseFarRatio: number;
+  /** Statutory zone FAR area = plot area x base ratio (NOT a strategy cap). */
+  statutoryZoneFarAreaSqm: number;
+  /** Achieved FAR = modeled FAR area / plot area. */
+  achievedFarRatio: number;
+  /** Cap actually enforced by this play's strategy (e.g. 9,999 m² for Play B). */
+  strategyCapFarAreaSqm: number | null;
 }
 
 export interface FeasibilitySnapshot {
@@ -210,7 +218,7 @@ function metricsForConcept(
   frontBaseM: number,
   sideRearM: number,
   roadWidthM: number,
-  playId: PlayId,
+  _playId: PlayId,
   inputs: SiteLegalInputs,
 ): SiteMetrics {
   const floorAreas = concept.floors.map((floor) => floor.areaSqm);
@@ -264,10 +272,6 @@ function metricsForConcept(
     continuousFrontRunM: bmaConnectedRunM,
     internalAccessRoadWidthM: inputs.fireCorridorWidthM ?? inputs.roadWidthM,
   };
-  if (playId === 'A' && concept.floorCount > 0) {
-    // The tower play intentionally sacrifices a full 6 m perimeter ring.
-    metrics.perimeterFireRoadWidthM = 6;
-  }
   return metrics;
 }
 
@@ -278,6 +282,7 @@ function scenarioInputsFor(inputs: SiteLegalInputs): SiteLegalInputs {
     cadastralVerified: true,
     roadContinuityVerified: inputs.roadContinuityVerified ?? true,
     fireCorridorWidthM: inputs.fireCorridorWidthM ?? 12,
+    scenarioMode: true,
   };
 }
 
@@ -322,12 +327,24 @@ function evaluatePlay(
         .map((r) => r.id),
     ),
   ];
+  const scenarioVerdictRaw = overallVerdict(scenarioRules);
+  // A plot with no frontage can never be declared as fitting: never SATISFIED.
+  const scenarioVerdict: Verdict = !hasFrontage
+    ? scenarioVerdictRaw === 'VIOLATED'
+      ? 'VIOLATED'
+      : 'INDETERMINATE'
+    : scenarioVerdictRaw;
+  const modeledFarAreaSqm = concept.ledger.modeledFarAreaSqm;
   return {
     concept,
     rules,
     overallVerdict: overallVerdict(rules),
-    scenarioVerdict: overallVerdict(scenarioRules),
+    scenarioVerdict,
     bindingRules,
+    statutoryBaseFarRatio: 7.0,
+    statutoryZoneFarAreaSqm: plotAreaSqm * 7,
+    achievedFarRatio: plotAreaSqm > 0 ? modeledFarAreaSqm / plotAreaSqm : 0,
+    strategyCapFarAreaSqm: concept.ledger.statutoryMaxFarAreaSqm,
   };
 }
 
@@ -480,7 +497,7 @@ export function compileFeasibility(
   );
   const specA: ConceptSpec = {
     id: 'play-a-tower',
-    name: 'Play A — Max-Yield High-Rise Tower',
+    name: 'Tower (MR 33)',
     strategyTag: 'max-yield-tower',
     summary:
       'High-rise (>= 23 m) tower under MR 33 + BMA Ordinance, stacked to the FAR cap.',
@@ -522,7 +539,7 @@ export function compileFeasibility(
   );
   const envelopeA = playEnvelope(
     'A',
-    'Max-Yield High-Rise Tower',
+    'Tower (MR 33)',
     MAX_TOWER_HEIGHT_M,
     farCapA,
     typeParams.towerFloorToFloorM,
@@ -567,7 +584,7 @@ export function compileFeasibility(
   );
   const specB: ConceptSpec = {
     id: 'play-b-lowrise',
-    name: 'Play B — < 23 m Low-Rise Fast Exit',
+    name: '< 23 m Low-Rise',
     strategyTag: 'low-rise-fast-exit',
     summary:
       'Strictly < 23.00 m and < 10,000 m² so MR 33 is not applicable; MR 55 + BMA Ordinance govern.',
@@ -609,7 +626,7 @@ export function compileFeasibility(
   );
   const envelopeB = playEnvelope(
     'B',
-    '< 23 m Low-Rise Fast Exit',
+    '< 23 m Low-Rise',
     LOW_RISE_HEIGHT_M,
     farCapB,
     floorToFloorB,
@@ -642,7 +659,7 @@ export function compileFeasibility(
   );
   const specC: ConceptSpec = {
     id: 'play-c-courtyard',
-    name: 'Play C — < 23 m Boutique 5-Storey Low-Rise',
+    name: '5-Storey Boutique',
     strategyTag: 'boutique-lowrise',
     summary:
       'Five-storey boutique low-rise with a deeper uniform setback inset and generous open space.',
@@ -685,7 +702,7 @@ export function compileFeasibility(
   );
   const envelopeC = playEnvelope(
     'C',
-    '< 23 m Boutique 5-Storey Courtyard',
+    '5-Storey Boutique',
     maxHeightC,
     farCapC,
     floorToFloorC,
@@ -709,7 +726,7 @@ export function compileFeasibility(
     return (
       evaluation.concept.viable &&
       evaluation.concept.floorCount > 0 &&
-      evaluation.scenarioVerdict !== 'VIOLATED'
+      evaluation.scenarioVerdict === 'SATISFIED'
     );
   });
 

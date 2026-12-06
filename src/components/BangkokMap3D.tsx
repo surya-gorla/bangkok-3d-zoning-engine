@@ -36,6 +36,8 @@ export interface BangkokMap3DProps {
   floorPlates?: FloorPlate[];
   /** Human-readable name of the active concept, e.g. "< 23 m Low-Rise". */
   activeConceptName?: string;
+  /** Optional status badge for the active concept, e.g. "Fits" or "Over capacity". */
+  activeConceptStatus?: string;
   /** Governing height of the active concept in metres, e.g. 21.0. */
   activeConceptHeightM?: number;
   /** Storey count of the active concept, e.g. 7. */
@@ -45,7 +47,7 @@ export interface BangkokMap3DProps {
   showSurroundingBuildings?: boolean;
   /** Drop OSM context footprints that fall inside the preset parcel. Default true. */
   hidePresetParcelBuildings?: boolean;
-  onParcelChange?: (ring: LngLat[]) => void;
+  onParcelChange?: (ring: LngLat[], nextFrontageEdgeIndices?: number[]) => void;
   onToggleFrontageEdge?: (edgeIndex: number) => void;
 }
 
@@ -175,7 +177,49 @@ interface EdgeProperties {
 }
 
 interface MarkerCallbacks {
-  onParcelChange?: (ring: LngLat[]) => void;
+  onParcelChange?: (ring: LngLat[], nextFrontageEdgeIndices?: number[]) => void;
+  frontageEdgeIndices: number[];
+}
+
+/**
+ * Edge `i` was split into edges `i` and `i + 1` by inserting a midpoint.
+ * Frontage edges below the split keep their index, the split edge becomes two
+ * frontage edges (preserving the full frontage length), and edges above shift.
+ */
+function remapFrontageAfterSplit(frontage: number[], splitEdge: number): number[] {
+  const next = frontage.map((edge) => {
+    if (edge < splitEdge) return edge;
+    if (edge === splitEdge) return edge;
+    return edge + 1;
+  });
+  if (frontage.includes(splitEdge)) next.push(splitEdge + 1);
+  return [...new Set(next)].sort((a, b) => a - b);
+}
+
+/**
+ * Vertex `vertexIndex` was deleted, merging its two incident edges. Surviving
+ * frontage edges keep their status and indices shift by one above the merge.
+ */
+function remapFrontageAfterVertexDelete(
+  frontage: number[],
+  vertexCount: number,
+  vertexIndex: number,
+): number[] {
+  const previousEdge = (vertexIndex - 1 + vertexCount) % vertexCount;
+  const mergedEdge = vertexIndex === 0 ? vertexCount - 2 : vertexIndex - 1;
+  const next = new Set<number>();
+  for (const edge of frontage) {
+    if (edge === vertexIndex || edge === previousEdge) {
+      next.add(mergedEdge);
+    } else if (vertexIndex === 0) {
+      next.add(edge - 1);
+    } else if (edge < previousEdge) {
+      next.add(edge);
+    } else if (edge > vertexIndex) {
+      next.add(edge - 1);
+    }
+  }
+  return [...next].sort((a, b) => a - b);
 }
 
 function openRing(ring: LngLat[] | undefined): LngLat[] {
@@ -705,7 +749,14 @@ function rebuildParcelMarkers(
       event.preventDefault();
       event.stopPropagation();
       if (ring.length <= 3) return;
-      callbacks.onParcelChange?.(ring.filter((_, pointIndex) => pointIndex !== index));
+      callbacks.onParcelChange?.(
+        ring.filter((_, pointIndex) => pointIndex !== index),
+        remapFrontageAfterVertexDelete(
+          callbacks.frontageEdgeIndices,
+          ring.length,
+          index,
+        ),
+      );
     });
 
     markers.push(vertexMarker);
@@ -727,7 +778,10 @@ function rebuildParcelMarkers(
       event.stopPropagation();
       const nextRing = [...ring];
       nextRing.splice(index + 1, 0, midpoint);
-      callbacks.onParcelChange?.(nextRing);
+      callbacks.onParcelChange?.(
+        nextRing,
+        remapFrontageAfterSplit(callbacks.frontageEdgeIndices, index),
+      );
     });
     markers.push(midpointMarker);
   });
@@ -785,32 +839,11 @@ const pillStyle = (active: boolean): React.CSSProperties => ({
   whiteSpace: 'nowrap',
 });
 
-const legendStyle: React.CSSProperties = {
-  position: 'absolute',
-  left: 10,
-  bottom: 10,
-  zIndex: 5,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 4,
-  padding: '6px 10px',
-  borderRadius: 8,
-  background: FROSTED_GLASS,
-  border: HAIRLINE,
-  color: INK,
-  font: '500 11px/1.25 system-ui, sans-serif',
-  boxShadow: '0 1px 2px rgba(0,0,0,0.04), 0 2px 6px rgba(0,0,0,0.04)',
-  backdropFilter: 'blur(8px)',
-  WebkitBackdropFilter: 'blur(8px)',
-  pointerEvents: 'none',
-  maxWidth: 'calc(100% - 20px)',
-};
-
-const LEGEND_ITEMS: { color: string; label: string }[] = [
-  { color: '#22d3ee', label: 'Parcel' },
-  { color: '#f59e0b', label: 'Frontage' },
-  { color: '#38bdf8', label: 'Envelope' },
-  { color: '#0284c7', label: 'Floor Slabs' },
+const LEGEND_ITEMS: { key: 'parcel' | 'frontage' | 'envelope' | 'massing'; color: string; label: string }[] = [
+  { key: 'parcel', color: '#22d3ee', label: 'Parcel' },
+  { key: 'frontage', color: '#f59e0b', label: 'Frontage' },
+  { key: 'envelope', color: '#38bdf8', label: 'Envelope' },
+  { key: 'massing', color: '#0284c7', label: 'Floor Slabs' },
 ];
 
 export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Element {
@@ -824,6 +857,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     envelopeSlices,
     floorPlates,
     activeConceptName,
+    activeConceptStatus,
     activeConceptHeightM,
     activeConceptFloors,
     showEnvelope = true,
@@ -851,6 +885,8 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
   const [envelopeVisible, setEnvelopeVisible] = useState(showEnvelope);
   const [massingVisible, setMassingVisible] = useState(showMassing);
   const [buildingsVisible, setBuildingsVisible] = useState(showSurroundingBuildings);
+  const [editMode, setEditMode] = useState(false);
+  const [drawPointsCount, setDrawPointsCount] = useState(0);
   const buildingsVisibleRef = useRef(buildingsVisible);
   buildingsVisibleRef.current = buildingsVisible;
 
@@ -917,14 +953,18 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         );
       }
       if (map.getLayer(BUILDING_LAYER_ID)) {
+        // Keep the OpenFreeMap 3D context alive outside the bundled SW38
+        // coverage: inside SW38 the richer local footprints draw on top at a
+        // subtle opacity (no z-fighting), outside it the city still renders.
         map.setLayoutProperty(
           BUILDING_LAYER_ID,
           'visibility',
-          map.getLayer(SW38_BUILDINGS_LAYER_ID)
-            ? 'none'
-            : buildingsVisibleRef.current
-              ? 'visible'
-              : 'none',
+          buildingsVisibleRef.current ? 'visible' : 'none',
+        );
+        map.setPaintProperty(
+          BUILDING_LAYER_ID,
+          'fill-extrusion-opacity',
+          map.getLayer(SW38_BUILDINGS_LAYER_ID) ? 0.3 : 0.72,
         );
       }
       updateParcelData(
@@ -1001,10 +1041,17 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     if (!map) return;
     updateParcelData(map, ring, frontageEdgeIndices ?? []);
     updateContextForParcel(map, ring, hidePresetParcelBuildings);
+    if (!editMode) {
+      markersRef.current.forEach((marker) => marker.remove());
+      markersRef.current = [];
+      return;
+    }
     rebuildParcelMarkers(map, ring, markersRef.current, {
-      onParcelChange: (next) => callbacksRef.current.onParcelChange?.(next),
+      onParcelChange: (next, nextFrontage) =>
+        callbacksRef.current.onParcelChange?.(next, nextFrontage),
+      frontageEdgeIndices: frontageEdgeIndices ?? [],
     });
-  }, [ring, frontageEdgeIndices, hidePresetParcelBuildings]);
+  }, [ring, frontageEdgeIndices, hidePresetParcelBuildings, editMode]);
 
   useEffect(() => {
     drawModeRef.current = drawMode;
@@ -1013,6 +1060,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
 
     if (!drawMode) {
       drawPointsRef.current = [];
+      setDrawPointsCount(0);
       updateDrawData(map, []);
       finishDrawRef.current = () => {};
       clearDrawRef.current = () => {};
@@ -1026,6 +1074,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       const points = drawPointsRef.current;
       if (points.length < 3) {
         drawPointsRef.current = [];
+        setDrawPointsCount(0);
         updateDrawData(map, []);
         return;
       }
@@ -1041,6 +1090,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         nextRing.pop();
       }
       drawPointsRef.current = [];
+      setDrawPointsCount(0);
       updateDrawData(map, []);
       callbacksRef.current.onParcelChange?.(nextRing);
     };
@@ -1059,6 +1109,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       const last = points[points.length - 1];
       if (last && pixelDistance(map.project(last), event.point) < 4) return;
       points.push(point);
+      setDrawPointsCount(points.length);
       updateDrawData(map, points);
     };
 
@@ -1072,6 +1123,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     finishDrawRef.current = finishDraw;
     clearDrawRef.current = () => {
       drawPointsRef.current = [];
+      setDrawPointsCount(0);
       updateDrawData(map, []);
     };
 
@@ -1118,11 +1170,12 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       map.setLayoutProperty(
         BUILDING_LAYER_ID,
         'visibility',
-        map.getLayer(SW38_BUILDINGS_LAYER_ID)
-          ? 'none'
-          : buildingsVisible
-            ? 'visible'
-            : 'none',
+        buildingsVisible ? 'visible' : 'none',
+      );
+      map.setPaintProperty(
+        BUILDING_LAYER_ID,
+        'fill-extrusion-opacity',
+        map.getLayer(SW38_BUILDINGS_LAYER_ID) ? 0.3 : 0.72,
       );
     }
   }, [buildingsVisible]);
@@ -1153,7 +1206,8 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         new maplibregl.LngLatBounds(first, first),
       );
       map.fitBounds(bounds, {
-        padding: 90,
+        padding: { top: 110, bottom: 70, left: 48, right: 48 },
+        maxZoom: 17.2,
         pitch: propsRef.current.pitch ?? 56,
         bearing: propsRef.current.bearing ?? -25,
         duration: 700,
@@ -1177,9 +1231,30 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     mapRef.current?.easeTo({ pitch: 56, bearing: -25, zoom: 17.2, duration: 600 });
   }, []);
 
+  const toggleEditMode = useCallback((): void => {
+    setEditMode((previous) => {
+      const next = !previous;
+      if (next) {
+        // Plan view keeps vertex dragging accurate and prevents HTML handles
+        // from floating across 3D facades.
+        mapRef.current?.easeTo({ pitch: 0, bearing: 0, duration: 550 });
+      }
+      return next;
+    });
+  }, []);
+
+  const visibleLegendItems = LEGEND_ITEMS.filter((item) =>
+    item.key === 'envelope'
+      ? envelopeVisible
+      : item.key === 'massing'
+        ? massingVisible
+        : true,
+  );
+
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
-      <div ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
+    <div className="relative flex h-full w-full flex-col overflow-hidden lg:block">
+      <div className="relative min-h-0 flex-1 lg:absolute lg:inset-0">
+        <div ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
 
       <div style={panelStyle} data-testid="viewport-controls">
         <button type="button" style={buttonStyle} onClick={resetToParcel}>
@@ -1190,6 +1265,14 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         </button>
         <button type="button" style={buttonStyle} onClick={isometric}>
           3D
+        </button>
+        <button
+          type="button"
+          aria-pressed={editMode}
+          style={pillStyle(editMode)}
+          onClick={toggleEditMode}
+        >
+          Edit
         </button>
         <button
           type="button"
@@ -1219,73 +1302,53 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
 
       {drawMode ? (
         <div
-          style={{
-            ...panelStyle,
-            top: 'auto',
-            bottom: 78,
-            left: 10,
-            flexDirection: 'column',
-            alignItems: 'flex-start',
-            gap: 6,
-            maxWidth: 320,
-            background: 'rgba(124, 45, 18, 0.9)',
-          }}
+          className="absolute left-1/2 top-[84px] z-[6] flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/40 bg-[rgba(124,45,18,0.92)] px-2.5 py-1 text-[11px] font-semibold text-white shadow-md backdrop-blur lg:top-2"
+          data-testid="draw-toolbar"
         >
-          <strong>Draw New Plot</strong>
-          <span>
-            Click to add vertices. Click the first vertex or double-click to finish.
-          </span>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              style={buttonStyle}
-              onClick={() => finishDrawRef.current()}
-            >
-              Finish
-            </button>
-            <button
-              type="button"
-              style={buttonStyle}
-              onClick={() => clearDrawRef.current()}
-            >
-              Clear
-            </button>
-          </div>
+          <span>Draw plot · {drawPointsCount} pts</span>
+          <button
+            type="button"
+            style={{ ...buttonStyle, padding: '2px 6px' }}
+            onClick={() => finishDrawRef.current()}
+          >
+            Finish
+          </button>
+          <button
+            type="button"
+            style={{ ...buttonStyle, padding: '2px 6px' }}
+            onClick={() => clearDrawRef.current()}
+          >
+            Cancel
+          </button>
         </div>
       ) : null}
+      </div>
 
-      <div style={legendStyle} data-testid="viewport-legend">
+      <div
+        className="pointer-events-none z-[5] flex shrink-0 items-center gap-2 overflow-hidden border-t border-black/[0.06] bg-white/95 px-2 py-1.5 text-[10px] leading-tight text-[#222] backdrop-blur lg:absolute lg:bottom-2.5 lg:left-2.5 lg:w-auto lg:max-w-[calc(100%-20px)] lg:flex-col lg:items-start lg:gap-1 lg:rounded-lg lg:border lg:border-black/[0.08] lg:px-2.5 lg:py-1.5 lg:text-[11px] lg:shadow-sm"
+        data-testid="viewport-legend"
+      >
         {activeConceptName ? (
           <div
+            className="hidden max-w-full truncate font-semibold lg:block"
             style={{
-              color: INK,
-              fontSize: 11,
-              fontWeight: 600,
               fontVariantNumeric: 'tabular-nums',
               letterSpacing: '0.01em',
             }}
           >
             {activeConceptName}
+            {activeConceptStatus ? ` · ${activeConceptStatus}` : ''}
             {typeof activeConceptFloors === 'number' ? ` · ${activeConceptFloors}F` : ''}
             {typeof activeConceptHeightM === 'number'
               ? ` · ${activeConceptHeightM.toFixed(1)} m`
               : ''}
           </div>
         ) : null}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 8,
-            color: MUTED_INK,
-            fontSize: 11,
-          }}
-        >
-          {LEGEND_ITEMS.map((item) => (
+        <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[#555] lg:flex-wrap">
+          {visibleLegendItems.map((item) => (
             <span
               key={item.label}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              className="inline-flex shrink-0 items-center gap-1"
             >
               <span
                 aria-hidden="true"
@@ -1303,6 +1366,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         </div>
         <span
           data-testid="viewport-eval-id"
+          className="ml-auto min-w-0 max-w-[45%] shrink-0 truncate lg:ml-0 lg:max-w-full"
           style={{
             color: MUTED_INK,
             opacity: 0.65,
