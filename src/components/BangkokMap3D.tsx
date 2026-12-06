@@ -1343,6 +1343,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
           aria-pressed={buildingsVisible}
           style={pillStyle(buildingsVisible)}
           onClick={() => setBuildingsVisible((value) => !value)}
+          title="Approximate OSM 3D heights; buildings outside SW38 come from vector tiles and may overlap custom plots"
         >
           3D Context
         </button>

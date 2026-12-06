@@ -528,8 +528,12 @@ export default function App() {
                 }
           }
           activeConceptName={activeEvaluation.concept.name}
-          activeConceptHeightM={activeEvaluation.concept.totalHeightM}
-          activeConceptFloors={activeEvaluation.concept.floorCount}
+          {...(inputsPending
+            ? {}
+            : {
+                activeConceptHeightM: activeEvaluation.concept.totalHeightM,
+                activeConceptFloors: activeEvaluation.concept.floorCount,
+              })}
           activeConceptStatus={inputsPending ? 'Pending' : scenarioFit}
           onParcelChange={handleParcelChange}
           onToggleFrontageEdge={handleToggleFrontageEdge}

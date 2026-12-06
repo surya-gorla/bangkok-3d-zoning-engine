@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Ruler,
 } from 'lucide-react';
+import { BUILDING_TYPE_PARAMS } from '../engine';
 import type { BindingStatus, Verdict } from '../engine/types';
 import { RuleProvenanceDrawer, type RuleProvenance } from './RuleProvenanceDrawer';
 
@@ -458,6 +459,12 @@ export function FeasibilitySidebar(props: SidebarProps) {
     if (inputsPending) setSiteOpen(true);
   }, [inputsPending]);
   const { ledger } = summary;
+  const params = BUILDING_TYPE_PARAMS[buildingType];
+  const plotProvenanceCaption = isCustomPlot
+    ? 'Map-drawn outline · Chanote unverified'
+    : activePresetId === 'sw38-place'
+      ? 'OSM compound outline · Chanote unverified'
+      : 'Illustrative geometry';
   const ledgerSuppressed = geometryInvalid || inputsPending;
   const activeConcept = concepts.find((concept) => concept.id === activeConceptId);
   const assumptionSentences =
@@ -544,7 +551,9 @@ export function FeasibilitySidebar(props: SidebarProps) {
           title="Massing Options & Yield"
           trailing={
             <span className="max-w-[62%] truncate rounded-full border border-[#dddddd] bg-[#f7f8fa] px-2 py-0.5 text-[9px] font-medium text-[#6a6a6a]">
-              {fittingConceptCount} of {concepts.length} designs fit under stated inputs
+              {inputsPending
+                ? 'Awaiting frontage & ROW'
+                : `${fittingConceptCount} of ${concepts.length} designs fit under stated inputs`}
             </span>
           }
         >
@@ -608,7 +617,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
             })}
           </div>
 
-          {!geometryInvalid && unviableReason ? (
+          {!geometryInvalid && !inputsPending && unviableReason ? (
             <div
               data-testid="unviable-reason"
               className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-4 text-amber-900"
@@ -655,13 +664,14 @@ export function FeasibilitySidebar(props: SidebarProps) {
               strong
             />
             <LedgerCell
-              label="Plot Area"
+              label="Modeled plot area"
               value={geometryInvalid ? '—' : formatSqm(ledger.plotAreaSqm)}
               secondary={
                 geometryInvalid
                   ? undefined
                   : `${oneDecimalFormat.format(ledger.plotAreaSqWah)} sq.wah`
               }
+              caption={plotProvenanceCaption}
             />
             <LedgerCell
               label={
@@ -682,7 +692,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
               value={ledgerSuppressed ? '—' : formatPct(ledger.groundCoveragePct)}
               caption="Ground plate ÷ plot area"
             />
-            <LedgerCell label="Parking" value="Not assessed" />
+            <LedgerCell label="Parking / EIA" value="Not assessed" />
           </dl>
         </SectionCard>
 
@@ -732,8 +742,9 @@ export function FeasibilitySidebar(props: SidebarProps) {
               </button>
             </div>
             <p className="mt-1.5 text-[10px] leading-4 text-[#6a6a6a]">
-              Both use Bangkok ย.9 collective residential rules; type changes floor height
-              and yield.
+              Assumed floor-to-floor · Tower{' '}
+              {oneDecimalFormat.format(params.towerFloorToFloorM)} m / low-rise{' '}
+              {oneDecimalFormat.format(params.lowRiseFloorToFloorM)} m · Flat ground datum
             </p>
 
             {inputsPending ? (
@@ -850,9 +861,18 @@ export function FeasibilitySidebar(props: SidebarProps) {
         <SectionCard
           title="Compliance & Surveyor Due Diligence"
           trailing={
-            <span className="text-[9px] font-medium text-[#6a6a6a]">{rules.length} rules</span>
+            <span className="text-[9px] font-medium text-[#6a6a6a]">
+              {inputsPending ? 'Pending' : `${rules.length} rules`}
+            </span>
           }
         >
+          {inputsPending ? (
+            <p className="px-3 py-2 text-[10px] leading-4 text-[#6a6a6a]">
+              Mark road frontage on the map and choose an assumed ROW width to evaluate
+              Bangkok ย.9 rules.
+            </p>
+          ) : (
+            <>
           <div className="border-l-2 border-amber-400 bg-amber-50/60 px-3 py-2 text-[10px] leading-4 text-amber-900">
             Site evidence pending: verify continuous legal public ROW & DOL cadastral
             title — scenario fit uses stated inputs.
@@ -892,6 +912,8 @@ export function FeasibilitySidebar(props: SidebarProps) {
               </li>
             ))}
           </ul>
+            </>
+          )}
         </SectionCard>
       </div>
 
