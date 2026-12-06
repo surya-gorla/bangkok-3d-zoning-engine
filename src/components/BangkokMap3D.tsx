@@ -563,7 +563,7 @@ function installSw38ContextLayers(
           'fill-extrusion-vertical-gradient': true,
         },
       },
-      beforeId,
+      map.getLayer(MASSING_3D_LAYER) ? MASSING_3D_LAYER : undefined,
     );
   }
 
@@ -878,8 +878,8 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       style: STYLE_URL,
       center: initial.center ?? DEFAULT_CENTER,
       zoom: initial.zoom ?? 17.2,
-      pitch: initial.pitch ?? 56,
-      bearing: initial.bearing ?? -25,
+      pitch: initial.pitch ?? 54,
+      bearing: initial.bearing ?? 35,
       canvasContextAttributes: { antialias: true, preserveDrawingBuffer: true },
       attributionControl: { compact: true },
     });
