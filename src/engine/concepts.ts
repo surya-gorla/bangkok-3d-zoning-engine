@@ -26,6 +26,8 @@ export interface TypedAreaLedger {
   estimatedSellableAreaSqm: number;
   sellableEfficiencyRatio: number;
   footprintAreaSqm: number;
+  /** Ground plate as a share of plot area; optional so non-plate ledgers stay valid. */
+  groundCoveragePct?: number;
   groundOpenSpaceSqm: number;
   groundOpenSpaceRatioPct: number;
   osrAgainstFarPct: number | null;
@@ -188,6 +190,7 @@ function emptyLedger(
     estimatedSellableAreaSqm: 0,
     sellableEfficiencyRatio: spec.sellableEfficiencyRatio,
     footprintAreaSqm: 0,
+    groundCoveragePct: 0,
     groundOpenSpaceSqm: plotAreaSqm,
     groundOpenSpaceRatioPct: plotAreaSqm > 0 ? 100 : 0,
     osrAgainstFarPct: null,
@@ -346,6 +349,7 @@ export function generateConceptDesign(spec: ConceptSpec): ConceptDesign {
     estimatedSellableAreaSqm: modeledFarFromFloors * spec.sellableEfficiencyRatio,
     sellableEfficiencyRatio: spec.sellableEfficiencyRatio,
     footprintAreaSqm,
+    groundCoveragePct: plotAreaSqm > 0 ? (footprintAreaSqm / plotAreaSqm) * 100 : 0,
     groundOpenSpaceSqm,
     groundOpenSpaceRatioPct:
       plotAreaSqm > 0 ? (groundOpenSpaceSqm / plotAreaSqm) * 100 : 0,

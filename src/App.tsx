@@ -32,10 +32,13 @@ import {
 
 interface SiteState {
   presetId: string;
+  isCustomPlot: boolean;
   ring: LngLat[];
   frontage: number[];
   roadName: string;
   roadWidthM: number;
+  /** True on a freshly drawn plot until the user states a ROW width. */
+  roadWidthUnset: boolean;
   roadWidthVerified: boolean;
   cadastralVerified: boolean;
   roadContinuityVerified: boolean | null;
@@ -54,6 +57,7 @@ function siteFromPreset(preset: PresetParcel, revision: number): SiteState {
     frontage: [...preset.frontageEdgeIndices],
     roadName: preset.roadName,
     roadWidthM: preset.defaultRoadWidthM,
+    roadWidthUnset: false,
     roadWidthVerified: preset.roadWidthVerified,
     cadastralVerified: preset.cadastralVerified,
     roadContinuityVerified: null,
@@ -61,6 +65,7 @@ function siteFromPreset(preset: PresetParcel, revision: number): SiteState {
     permeableFireSurface: true,
     applyFullFrontStrip12m: true,
     buildingType: 'condo',
+    isCustomPlot: false,
     revision,
   };
 }
@@ -129,6 +134,7 @@ function scenarioFitFor(evaluation: ConceptEvaluation): ScenarioFit {
 function toConceptOption(
   evaluation: ConceptEvaluation,
   evidenceStatus: ConceptOption['evidenceStatus'],
+  inputsPending: boolean,
 ): ConceptOption {
   return {
     id: evaluation.concept.id,
@@ -138,7 +144,7 @@ function toConceptOption(
     heightM: evaluation.concept.totalHeightM,
     gfaSqm: evaluation.concept.ledger.modeledFarAreaSqm,
     verdict: evaluation.overallVerdict,
-    scenarioFit: scenarioFitFor(evaluation),
+    scenarioFit: inputsPending ? 'PENDING' : scenarioFitFor(evaluation),
     evidenceStatus,
   };
 }
@@ -188,6 +194,7 @@ function buildSummary(
       openSpaceSqm: ledger.groundOpenSpaceSqm,
       openSpacePctOfPlot: ledger.groundOpenSpaceRatioPct,
       openSpacePctOfGfa: ledger.osrAgainstFarPct,
+      groundCoveragePct: ledger.groundCoveragePct,
       openSpaceIsModeledResidual: !siteEvidenceVerified,
     },
   };
@@ -251,6 +258,8 @@ export default function App() {
   const [mapRevision, setMapRevision] = useState(0);
 
   const inputs = useMemo<SiteLegalInputs>(() => inputsFromSite(site), [site]);
+  /** A road-dependent model is only honest once frontage and ROW width exist. */
+  const inputsPending = site.frontage.length === 0 || site.roadWidthUnset;
 
   const snapshot = useMemo(
     () => compileFeasibility(inputs, site.revision),
@@ -263,6 +272,7 @@ export default function App() {
 
   const activePlayKey = playKeyForConceptId(activeConceptId);
   const activeEvaluation = snapshot.concepts[activePlayKey];
+  const activeEnvelope = snapshot.envelopes[activePlayKey];
   const scenarioFit = scenarioFitFor(activeEvaluation);
   const legalEvidenceStatus: ConceptOption['evidenceStatus'] =
     site.roadWidthVerified && site.cadastralVerified ? 'VERIFIED' : 'INDETERMINATE';
@@ -285,11 +295,11 @@ export default function App() {
 
   const conceptOptions = useMemo(
     () => [
-      toConceptOption(snapshot.concepts.playA, legalEvidenceStatus),
-      toConceptOption(snapshot.concepts.playB, legalEvidenceStatus),
-      toConceptOption(snapshot.concepts.playC, legalEvidenceStatus),
+      toConceptOption(snapshot.concepts.playA, legalEvidenceStatus, inputsPending),
+      toConceptOption(snapshot.concepts.playB, legalEvidenceStatus, inputsPending),
+      toConceptOption(snapshot.concepts.playC, legalEvidenceStatus, inputsPending),
     ],
-    [snapshot, legalEvidenceStatus],
+    [snapshot, legalEvidenceStatus, inputsPending],
   );
   const summary = useMemo(
     () => buildSummary(activeEvaluation, legalEvidenceStatus === 'VERIFIED'),
@@ -299,11 +309,35 @@ export default function App() {
     () => activeEvaluation.rules.map(toRuleCheckView),
     [activeEvaluation],
   );
-  const floorPlates = useMemo(() => toFloorPlates(activeEvaluation), [activeEvaluation]);
-  const envelopeSlices = useMemo(
-    () => snapshot.envelopes[activePlayKey].slices,
-    [snapshot, activePlayKey],
+  const floorPlates = useMemo(
+    () => (inputsPending ? [] : toFloorPlates(activeEvaluation)),
+    [activeEvaluation, inputsPending],
   );
+  const envelopeSlices = useMemo(
+    () => (inputsPending ? [] : snapshot.envelopes[activePlayKey].slices),
+    [snapshot, activePlayKey, inputsPending],
+  );
+
+  const fitAssumptions = useMemo(() => {
+    if (inputsPending) return null;
+    const mr33Applies = activeEvaluation.rules.some(
+      (rule) =>
+        (rule.id === 'MR33-ROAD-10' || rule.id === 'MR33-ROAD-18') &&
+        rule.verdict !== 'NOT_APPLICABLE',
+    );
+    const hardstandRule = activeEvaluation.rules.find(
+      (rule) => rule.id === 'MR69-FIRE-HARDSTAND',
+    );
+    const hardstandText = hardstandRule?.actualValueText.toLowerCase() ?? '';
+    return {
+      mr33Applies,
+      fireAccessM: site.applyFullFrontStrip12m ? 12 : 6,
+      mr69ResidualProxy:
+        hardstandRule !== undefined &&
+        hardstandRule.verdict !== 'NOT_APPLICABLE' &&
+        (hardstandText.includes('residual') || hardstandText.includes('not supplied')),
+    };
+  }, [activeEvaluation, inputsPending, site.applyFullFrontStrip12m]);
 
   /* ----------------------------- Handlers -------------------------------- */
 
@@ -337,8 +371,16 @@ export default function App() {
         ...previous,
         ring,
         frontage: [],
-        presetId: 'custom',
+        roadName: '',
+        roadWidthUnset: true,
+        roadWidthVerified: false,
         cadastralVerified: false,
+        roadContinuityVerified: null,
+        fireCorridorWidthM: null,
+        permeableFireSurface: true,
+        applyFullFrontStrip12m: true,
+        presetId: 'custom',
+        isCustomPlot: true,
         revision: previous.revision + 1,
       }));
       return;
@@ -385,6 +427,7 @@ export default function App() {
     setSite((previous) => ({
       ...previous,
       roadWidthM,
+      roadWidthUnset: false,
       // An interactive road-width assumption can never remain a verified ROW.
       roadWidthVerified: false,
       revision: previous.revision + 1,
@@ -421,6 +464,7 @@ export default function App() {
         <FeasibilitySidebar
           presets={presetOptions}
           activePresetId={site.presetId}
+          isCustomPlot={site.isCustomPlot}
           onSelectPreset={handleSelectPreset}
           drawMode={drawMode}
           onToggleDrawMode={handleToggleDrawMode}
@@ -428,6 +472,7 @@ export default function App() {
           buildingType={site.buildingType}
           onBuildingTypeChange={handleBuildingTypeChange}
           roadWidthM={site.roadWidthM}
+          roadWidthUnset={site.roadWidthUnset}
           onRoadWidthChange={handleRoadWidthChange}
           roadWidthVerified={site.roadWidthVerified}
           onRoadWidthVerifiedChange={handleRoadWidthVerifiedChange}
@@ -436,6 +481,9 @@ export default function App() {
           applyFullFrontStrip12m={site.applyFullFrontStrip12m}
           onApplyFullFrontStrip12mChange={handleApplyFullFrontStrip12mChange}
           geometryInvalid={snapshot.geometryDiagnostic.selfIntersecting}
+          inputsPending={inputsPending}
+          frontageCount={site.frontage.length}
+          fitAssumptions={fitAssumptions}
           geometryWarning={
             snapshot.geometryDiagnostic.selfIntersecting
               ? 'Invalid self-intersecting parcel — drag vertices to remove crossing edges'
@@ -448,7 +496,7 @@ export default function App() {
           }
           summary={summary}
           concepts={conceptOptions}
-          fittingConceptCount={snapshot.fittingScenarioPlayIds.length}
+          fittingConceptCount={inputsPending ? 0 : snapshot.fittingScenarioPlayIds.length}
           frontageNotice={frontageNotice}
           onDismissFrontageNotice={() => setFrontageNotice(false)}
           activeConceptId={activeConceptId}
@@ -470,10 +518,18 @@ export default function App() {
           drawMode={drawMode}
           envelopeSlices={envelopeSlices}
           floorPlates={floorPlates}
+          modeledSetbacks={
+            inputsPending || snapshot.geometryDiagnostic.selfIntersecting
+              ? null
+              : {
+                  frontM: activeEnvelope.setbacks.frontM,
+                  sideRearM: activeEnvelope.setbacks.sideRearM,
+                }
+          }
           activeConceptName={activeEvaluation.concept.name}
           activeConceptHeightM={activeEvaluation.concept.totalHeightM}
           activeConceptFloors={activeEvaluation.concept.floorCount}
-          activeConceptStatus={scenarioFit}
+          activeConceptStatus={inputsPending ? 'Pending' : scenarioFit}
           onParcelChange={handleParcelChange}
           onToggleFrontageEdge={handleToggleFrontageEdge}
         />

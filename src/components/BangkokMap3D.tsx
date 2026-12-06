@@ -42,6 +42,8 @@ export interface BangkokMap3DProps {
   activeConceptHeightM?: number;
   /** Storey count of the active concept, e.g. 7. */
   activeConceptFloors?: number;
+  /** Modelled front / side-rear setbacks in metres, shown when the envelope has slices. */
+  modeledSetbacks?: { frontM: number; sideRearM: number } | null;
   showEnvelope?: boolean;
   showMassing?: boolean;
   showSurroundingBuildings?: boolean;
@@ -52,6 +54,14 @@ export interface BangkokMap3DProps {
 }
 
 const DEFAULT_CENTER: LngLat = [100.5778622, 13.7186141];
+
+/** Camera-only Bangkok destinations: never mutate the parcel or `evalId`. */
+const NEIGHBORHOOD_JUMPS: { name: string; center: LngLat }[] = [
+  { name: 'Sukhumvit 38', center: [100.5778622, 13.7186141] },
+  { name: 'Thonglor', center: [100.5785, 13.7242] },
+  { name: 'Phrom Phong', center: [100.5698, 13.7305] },
+  { name: 'Ekkamai', center: [100.5853, 13.7196] },
+];
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const BUILDING_LAYER_ID = 'osm-3d-buildings';
 const SW38_CONTEXT_SOURCE = 'sw38-osm-context';
@@ -864,6 +874,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     showMassing = true,
     showSurroundingBuildings = true,
     hidePresetParcelBuildings = true,
+    modeledSetbacks,
     onParcelChange,
     onToggleFrontageEdge,
   } = props;
@@ -1223,6 +1234,17 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     });
   }, []);
 
+  const jumpToNeighborhood = useCallback((center: LngLat): void => {
+    // Camera-only: the active parcel and `evalId` stay untouched.
+    mapRef.current?.flyTo({
+      center,
+      zoom: 17.0,
+      pitch: 0,
+      bearing: 0,
+      duration: 700,
+    });
+  }, []);
+
   const topDown = useCallback((): void => {
     mapRef.current?.easeTo({ pitch: 0, bearing: 0, zoom: 18.2, duration: 600 });
   }, []);
@@ -1298,6 +1320,53 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         >
           3D Context
         </button>
+        <span
+          aria-hidden="true"
+          className="hidden items-center text-[10px] font-semibold uppercase tracking-wide sm:inline-flex"
+          style={{ color: MUTED_INK, opacity: 0.7 }}
+        >
+          Jump:
+        </span>
+        {NEIGHBORHOOD_JUMPS.map((destination) => (
+          <button
+            key={destination.name}
+            type="button"
+            className="hidden h-6 items-center rounded-md border px-2 text-[11px] font-semibold whitespace-nowrap sm:inline-flex"
+            style={{
+              border: HAIRLINE,
+              background: 'rgba(255, 255, 255, 0.72)',
+              color: INK,
+              cursor: 'pointer',
+              lineHeight: 1,
+            }}
+            onClick={() => jumpToNeighborhood(destination.center)}
+          >
+            {destination.name}
+          </button>
+        ))}
+        <select
+          aria-label="Jump to neighborhood"
+          data-testid="mobile-jump-select"
+          className="h-6 max-w-[132px] min-w-0 rounded-md border bg-white/80 px-1 text-[11px] font-semibold text-[#222] sm:hidden"
+          style={{ border: HAIRLINE, cursor: 'pointer' }}
+          defaultValue=""
+          onChange={(event) => {
+            const destination = NEIGHBORHOOD_JUMPS.find(
+              (item) => item.name === event.target.value,
+            );
+            if (destination) jumpToNeighborhood(destination.center);
+            event.target.value = '';
+          }}
+        >
+          <option value="" disabled>
+            Jump to…
+          </option>
+          {NEIGHBORHOOD_JUMPS.map((destination) => (
+            <option key={destination.name} value={destination.name}>
+              {destination.name}
+            </option>
+          ))}
+        </select>
       </div>
 
       {drawMode ? (
@@ -1364,6 +1433,17 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
             </span>
           ))}
         </div>
+        {envelopeVisible &&
+        modeledSetbacks &&
+        (envelopeSlices?.length ?? 0) > 0 ? (
+          <div
+            className="min-w-0 shrink-0 basis-full truncate whitespace-nowrap text-[#555] lg:basis-auto"
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+            data-testid="viewport-modeled-setbacks"
+          >
+            {`Modeled setbacks · Front ${modeledSetbacks.frontM.toFixed(1).replace(/\.0$/, '')} m · Side/rear ${modeledSetbacks.sideRearM.toFixed(1).replace(/\.0$/, '')} m`}
+          </div>
+        ) : null}
         <span
           data-testid="viewport-eval-id"
           className="ml-auto min-w-0 max-w-[45%] shrink-0 truncate lg:ml-0 lg:max-w-full"

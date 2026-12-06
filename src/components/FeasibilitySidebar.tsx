@@ -22,7 +22,12 @@ export interface PresetOption {
   meta?: string;
 }
 
-export type ScenarioFit = 'FITS' | 'CONDITIONAL' | 'BLOCKED' | 'UNVIABLE';
+export type ScenarioFit =
+  | 'FITS'
+  | 'CONDITIONAL'
+  | 'BLOCKED'
+  | 'UNVIABLE'
+  | 'PENDING';
 
 export interface ConceptOption {
   id: string;
@@ -52,6 +57,8 @@ export interface AreaLedgerView {
   openSpaceSqm: number;
   openSpacePctOfPlot: number;
   openSpacePctOfGfa: number | null;
+  /** Ground plate as a share of plot area, when the engine supplies it. */
+  groundCoveragePct?: number | undefined;
   /** True when open space is only a modeled ground residual, not yet qualified. */
   openSpaceIsModeledResidual?: boolean;
 }
@@ -62,6 +69,15 @@ export interface DeveloperSummary {
   headline: string;
   bindingConstraintLabel?: string;
   ledger: AreaLedgerView;
+}
+
+export interface FitAssumptions {
+  /** MR 33 (height/area trigger) actually governs this concept. */
+  mr33Applies: boolean;
+  /** Clear fire-access width assumed from the front-strip setting. */
+  fireAccessM: number;
+  /** MR 69 hardstand was checked only as a residual-area proxy. */
+  mr69ResidualProxy: boolean;
 }
 
 export interface RuleCheckView {
@@ -81,12 +97,16 @@ export interface SidebarProps {
   presets: PresetOption[];
   activePresetId: string;
   onSelectPreset: (presetId: string) => void;
+  /** True once the parcel is a custom drawn/edited plot. */
+  isCustomPlot?: boolean;
   drawMode: boolean;
   onToggleDrawMode: () => void;
   onResetParcel: () => void;
   buildingType: BuildingType;
   onBuildingTypeChange: (buildingType: BuildingType) => void;
   roadWidthM: number;
+  /** True on a fresh draw until the user states an assumed ROW width. */
+  roadWidthUnset?: boolean;
   onRoadWidthChange: (roadWidthM: number) => void;
   /** Retained for backwards compatibility with existing callers. */
   roadWidthVerified?: boolean;
@@ -100,6 +120,12 @@ export interface SidebarProps {
   onApplyFullFrontStrip12mChange: (apply: boolean) => void;
   /** True when the parcel ring self-intersects (bowtie). */
   geometryInvalid?: boolean | undefined;
+  /** True while frontage or ROW width is still missing. */
+  inputsPending?: boolean;
+  /** Number of edges currently marked as road frontage. */
+  frontageCount?: number;
+  /** Facts behind a FITS badge, derived from the active concept's rules. */
+  fitAssumptions?: FitAssumptions | null;
   /** Human diagnostic shown when geometry is invalid. */
   geometryWarning?: string | undefined;
   /** Why the active concept is not buildable (e.g. sliver parcel). */
@@ -149,6 +175,7 @@ const fitLabel: Record<ScenarioFit, string> = {
   CONDITIONAL: 'Conditional',
   BLOCKED: 'Blocked',
   UNVIABLE: 'Unviable',
+  PENDING: 'Pending',
 };
 
 const fitPill: Record<ScenarioFit, string> = {
@@ -156,6 +183,7 @@ const fitPill: Record<ScenarioFit, string> = {
   CONDITIONAL: 'border-amber-200 bg-amber-50 text-amber-700',
   BLOCKED: 'border-rose-200 bg-rose-50 text-rose-700',
   UNVIABLE: 'border-[#dddddd] bg-[#f7f8fa] text-[#6a6a6a]',
+  PENDING: 'border-[#dddddd] bg-[#f7f8fa] text-[#6a6a6a]',
 };
 
 const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -194,6 +222,34 @@ function conceptDisplayName(concept: ConceptOption): string {
   if (id.includes('low') && !id.includes('courtyard')) return '< 23 m Low-Rise';
   if (id.includes('courtyard') || id.includes('boutique')) return '5-Storey Boutique';
   return concept.name.replace(/^Play [A-C]\s*[—–-]\s*/, '');
+}
+
+/** Plain-language list: `a`, `b` and `c`. */
+function joinAssumptions(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? '';
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** Exact assumption sentences behind a FITS badge, from the active rules. */
+function fitAssumptionSentences(
+  assumptions: FitAssumptions,
+  roadWidthM: number,
+  permeableFireSurface: boolean,
+): string[] {
+  const row = oneDecimalFormat.format(roadWidthM).replace(/\.0$/, '');
+  const parts = [`${row} m public ROW`];
+  if (assumptions.mr33Applies) {
+    parts.push('continuity to a qualifying road');
+    parts.push(`${assumptions.fireAccessM} m clear fire access`);
+    if (permeableFireSurface) parts.push('permeable fire paving');
+  } else if (permeableFireSurface) {
+    parts.push('permeable open space');
+  }
+  const sentences = [`Assumes ${joinAssumptions(parts)}.`];
+  if (assumptions.mr69ResidualProxy) {
+    sentences.push('Fire and ambulance bays still need a layout. The model checks residual area.');
+  }
+  return sentences;
 }
 
 function VerdictTextPill({ verdict }: { verdict: Verdict }) {
@@ -266,12 +322,14 @@ function LedgerCell({
   label,
   value,
   secondary,
+  caption,
   tag,
   wide = false,
 }: {
   label: string;
   value: string;
   secondary?: string | undefined;
+  caption?: string | undefined;
   tag?: string | undefined;
   wide?: boolean;
 }) {
@@ -291,6 +349,9 @@ function LedgerCell({
           <span className="ml-1 text-[10px] font-normal text-[#929292]">{secondary}</span>
         ) : null}
       </dd>
+      {caption ? (
+        <p className="mt-0.5 text-[9px] leading-3 text-[#929292]">{caption}</p>
+      ) : null}
     </div>
   );
 }
@@ -356,7 +417,12 @@ export function FeasibilitySidebar(props: SidebarProps) {
     buildingType,
     onBuildingTypeChange,
     roadWidthM,
+    roadWidthUnset = false,
     onRoadWidthChange,
+    isCustomPlot = false,
+    inputsPending = false,
+    frontageCount = 0,
+    fitAssumptions = null,
     permeableFireSurface,
     onPermeableFireSurfaceChange,
     applyFullFrontStrip12m,
@@ -380,13 +446,19 @@ export function FeasibilitySidebar(props: SidebarProps) {
     typeof window === 'undefined' ? true : window.matchMedia('(min-width: 768px)').matches,
   );
   const { ledger } = summary;
+  const ledgerSuppressed = geometryInvalid || inputsPending;
+  const activeConcept = concepts.find((concept) => concept.id === activeConceptId);
+  const assumptionSentences =
+    !inputsPending && fitAssumptions && activeConcept?.scenarioFit === 'FITS'
+      ? fitAssumptionSentences(fitAssumptions, roadWidthM, permeableFireSurface)
+      : [];
 
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden bg-[#f0f2f5] text-[#222222]">
       <header className="shrink-0 border-b border-[#dddddd] bg-white px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <h1 className="truncate text-[13px] font-semibold tracking-tight text-[#222222]">
-            Bangkok Zoning · ย.9
+            {isCustomPlot ? 'Bangkok Zoning · ย.9 assumed' : 'Bangkok Zoning · ย.9'}
           </h1>
           <button
             type="button"
@@ -528,7 +600,27 @@ export function FeasibilitySidebar(props: SidebarProps) {
             </div>
           ) : null}
 
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-black/[0.055] px-3 py-2.5">
+          {assumptionSentences.length > 0 ? (
+            <div
+              data-testid="assumptions-behind-fits"
+              className="space-y-0.5 border-t border-black/[0.055] px-3 py-2"
+            >
+              <p className="text-[11px] font-semibold text-[#3f3f3f]">
+                Assumptions behind Fits
+              </p>
+              {assumptionSentences.map((sentence) => (
+                <p key={sentence} className="text-[10px] leading-4 text-[#6a6a6a]">
+                  {sentence}
+                </p>
+              ))}
+            </div>
+          ) : null}
+
+          <dl
+            className={`grid grid-cols-2 gap-x-3 gap-y-2 px-3 py-2.5 ${
+              assumptionSentences.length > 0 ? '' : 'border-t border-black/[0.055]'
+            }`}
+          >
             <LedgerCell
               label="Plot Area"
               value={geometryInvalid ? '—' : formatSqm(ledger.plotAreaSqm)}
@@ -541,15 +633,15 @@ export function FeasibilitySidebar(props: SidebarProps) {
             <LedgerCell label="Zone Base FAR" value={formatFar(ledger.statutoryBaseFar)} />
             <LedgerCell
               label="Achieved FAR"
-              value={geometryInvalid ? '—' : formatFar(ledger.achievedFar)}
+              value={ledgerSuppressed ? '—' : formatFar(ledger.achievedFar)}
             />
             <LedgerCell
               label="FAR-Counted Area"
-              value={geometryInvalid ? '—' : formatSqm(ledger.modeledFarGfaSqm)}
+              value={ledgerSuppressed ? '—' : formatSqm(ledger.modeledFarGfaSqm)}
             />
             <LedgerCell
               label="Est. Sellable"
-              value={geometryInvalid ? '—' : formatSqm(ledger.sellableAreaSqm)}
+              value={ledgerSuppressed ? '—' : formatSqm(ledger.sellableAreaSqm)}
               tag={ledger.sellableIsAssumption ? 'Assumption' : undefined}
             />
             <LedgerCell
@@ -558,14 +650,20 @@ export function FeasibilitySidebar(props: SidebarProps) {
                   ? 'Modeled ground residual'
                   : 'Qualifying Open Space'
               }
-              value={geometryInvalid ? '—' : formatSqm(ledger.openSpaceSqm)}
+              value={ledgerSuppressed ? '—' : formatSqm(ledger.openSpaceSqm)}
               secondary={
-                geometryInvalid
+                ledgerSuppressed
                   ? undefined
                   : `${formatPct(ledger.openSpacePctOfPlot)} plot`
               }
               wide
             />
+            <LedgerCell
+              label="Ground coverage"
+              value={ledgerSuppressed ? '—' : formatPct(ledger.groundCoveragePct)}
+              caption="Ground plate ÷ plot area"
+            />
+            <LedgerCell label="Parking" value="Not assessed" />
           </dl>
         </SectionCard>
 
@@ -617,6 +715,26 @@ export function FeasibilitySidebar(props: SidebarProps) {
               and yield.
             </p>
 
+            {inputsPending ? (
+              <div
+                data-testid="pending-inputs"
+                className="mt-2 space-y-1 rounded-md border border-[#e2e5ea] bg-[#f7f8fa] px-2 py-1.5"
+              >
+                {frontageCount === 0 ? (
+                  <p className="flex items-start gap-1.5 text-[10px] font-medium leading-4 text-[#3f3f3f]">
+                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#0284c7]" />
+                    Mark a road-facing edge on the map
+                  </p>
+                ) : null}
+                {roadWidthUnset ? (
+                  <p className="flex items-start gap-1.5 text-[10px] font-medium leading-4 text-[#3f3f3f]">
+                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#0284c7]" />
+                    Set an assumed public ROW width
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="mt-2 border-t border-black/[0.055] pt-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -651,7 +769,8 @@ export function FeasibilitySidebar(props: SidebarProps) {
               />
               <div className="mt-1 flex flex-wrap gap-1">
                 {ROAD_WIDTH_THRESHOLDS.map((threshold) => {
-                  const active = Math.abs(threshold - roadWidthM) < 0.001;
+                  const active =
+                    !roadWidthUnset && Math.abs(threshold - roadWidthM) < 0.001;
                   return (
                     <button
                       key={threshold}
