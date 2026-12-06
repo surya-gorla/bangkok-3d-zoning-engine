@@ -129,6 +129,8 @@ export interface SidebarProps {
   fitAssumptions?: FitAssumptions | null;
   /** Human diagnostic shown when geometry is invalid. */
   geometryWarning?: string | undefined;
+  /** Amber advisory when the parcel crosses a mapped public road. */
+  roadOverlapWarning?: string | undefined;
   /** Why the active concept is not buildable (e.g. sliver parcel). */
   unviableReason?: string | undefined;
   summary: DeveloperSummary;
@@ -439,6 +441,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
     onApplyFullFrontStrip12mChange,
     geometryInvalid = false,
     geometryWarning,
+    roadOverlapWarning,
     unviableReason,
     summary,
     concepts,
@@ -571,6 +574,15 @@ export function FeasibilitySidebar(props: SidebarProps) {
                 Area, FAR and yield claims are suppressed. Compliance is suspended until
                 the parcel geometry is valid.
               </p>
+            </div>
+          ) : null}
+          {!geometryInvalid && roadOverlapWarning ? (
+            <div
+              role="status"
+              data-testid="road-overlap-warning"
+              className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-4 text-amber-900"
+            >
+              {roadOverlapWarning}
             </div>
           ) : null}
           <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.72fr)_62px] items-center gap-1.5 border-b border-black/[0.055] bg-[#f7f8fa] px-2.5 py-1 text-[8px] font-semibold uppercase tracking-[0.08em] text-[#929292]">

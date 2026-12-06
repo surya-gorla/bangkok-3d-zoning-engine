@@ -51,6 +51,8 @@ export interface BangkokMap3DProps {
   hidePresetParcelBuildings?: boolean;
   onParcelChange?: (ring: LngLat[], nextFrontageEdgeIndices?: number[]) => void;
   onToggleFrontageEdge?: (edgeIndex: number) => void;
+  /** Fires when the parcel interior crosses a mapped public road centreline. */
+  onRoadOverlapChange?: (crossesPublicRoad: boolean) => void;
 }
 
 const DEFAULT_CENTER: LngLat = [100.5778622, 13.7186141];
@@ -64,6 +66,19 @@ const NEIGHBORHOOD_JUMPS: { name: string; center: LngLat }[] = [
 ];
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const BUILDING_LAYER_ID = 'osm-3d-buildings';
+const CITY_SIBLING_BUILDINGS_SOURCE = 'city-sibling-buildings-source';
+const CITY_SIBLING_BUILDINGS_LAYER = 'city-sibling-buildings-3d';
+/** Only public carriageways count; private driveways must never false-alarm. */
+const PUBLIC_ROAD_CLASSES = new Set([
+  'motorway',
+  'trunk',
+  'primary',
+  'secondary',
+  'tertiary',
+  'minor',
+]);
+/** ~3.3 m in degrees: a road running along the frontage edge is not "crossing". */
+const MIN_INTERIOR_MARGIN_DEG = 0.00003;
 const SW38_CONTEXT_SOURCE = 'sw38-osm-context';
 const SW38_ROADS_LAYER_ID = 'sw38-osm-roads';
 const SW38_BUILDINGS_LAYER_ID = 'sw38-osm-buildings-3d';
@@ -282,6 +297,7 @@ function installStyleLayers(map: maplibregl.Map): void {
     if (
       layer.type === 'fill-extrusion' &&
       layer.id !== BUILDING_LAYER_ID &&
+      layer.id !== CITY_SIBLING_BUILDINGS_LAYER &&
       layer.id !== SW38_BUILDINGS_LAYER_ID &&
       layer.id !== MASSING_3D_LAYER &&
       layer.id !== ENVELOPE_3D_LAYER
@@ -335,6 +351,61 @@ function installStyleLayers(map: maplibregl.Map): void {
         },
       });
     }
+  }
+
+  if (!map.getSource(CITY_SIBLING_BUILDINGS_SOURCE)) {
+    map.addSource(CITY_SIBLING_BUILDINGS_SOURCE, {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+  }
+  if (!map.getLayer(CITY_SIBLING_BUILDINGS_LAYER) && map.getLayer(BUILDING_LAYER_ID)) {
+    const styleLayers = map.getStyle()?.layers ?? [];
+    const buildingIndex = styleLayers.findIndex((layer) => layer.id === BUILDING_LAYER_ID);
+    const beforeId = buildingIndex >= 0 ? styleLayers[buildingIndex + 1]?.id : undefined;
+    map.addLayer(
+      {
+        id: CITY_SIBLING_BUILDINGS_LAYER,
+        type: 'fill-extrusion',
+        source: CITY_SIBLING_BUILDINGS_SOURCE,
+        minzoom: 14,
+        paint: {
+          'fill-extrusion-color': [
+            'interpolate',
+            ['linear'],
+            ['coalesce', ['get', 'render_height'], ['get', 'height'], 12],
+            0,
+            '#dbe3ea',
+            40,
+            '#b7c2cd',
+            120,
+            '#94a3b1',
+            260,
+            '#7b8a9b',
+          ],
+          'fill-extrusion-height': [
+            'coalesce',
+            ['get', 'render_height'],
+            ['get', 'height'],
+            [
+              'case',
+              ['has', 'levels'],
+              ['*', ['to-number', ['get', 'levels']], 3.5],
+              12,
+            ],
+          ],
+          'fill-extrusion-base': [
+            'coalesce',
+            ['get', 'render_min_height'],
+            ['get', 'min_height'],
+            0,
+          ],
+          'fill-extrusion-opacity': 0.72,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      },
+      beforeId,
+    );
   }
 
   if (!map.getLayer('bkk-3d-zoning')) {
@@ -540,6 +611,118 @@ function buildingOverlapsParcel(buildingRing: number[][], parcelRing: LngLat[]):
   return false;
 }
 
+function distPointToSegmentDeg(pt: LngLat, a: LngLat, b: LngLat): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lengthSquared = dx * dx + dy * dy;
+  const t =
+    lengthSquared === 0
+      ? 0
+      : Math.max(
+          0,
+          Math.min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / lengthSquared),
+        );
+  return Math.hypot(pt[0] - (a[0] + t * dx), pt[1] - (a[1] + t * dy));
+}
+
+function minDistanceToRingEdges(pt: LngLat, ring: LngLat[]): number {
+  let minDistance = Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    minDistance = Math.min(minDistance, distPointToSegmentDeg(pt, a, b));
+  }
+  return minDistance;
+}
+
+/** Parameter `t` along `a -> b` where segment `ab` meets segment `cd`, or null. */
+function segmentIntersectionT(a: LngLat, b: LngLat, c: LngLat, d: LngLat): number | null {
+  const rx = b[0] - a[0];
+  const ry = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sy = d[1] - c[1];
+  const denominator = rx * sy - ry * sx;
+  if (Math.abs(denominator) < 1e-18) return null;
+  const qx = c[0] - a[0];
+  const qy = c[1] - a[1];
+  const t = (qx * sy - qy * sx) / denominator;
+  const u = (qx * ry - qy * rx) / denominator;
+  if (t > 0 && t < 1 && u >= 0 && u <= 1) return t;
+  return null;
+}
+
+function lerpLngLat(a: LngLat, b: LngLat, t: number): LngLat {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+function lineStringsFromGeometry(geometry: {
+  type: string;
+  coordinates?: unknown;
+}): LngLat[][] {
+  if (geometry.type === 'LineString') {
+    return [
+      (geometry.coordinates as number[][]).map((c): LngLat => [c[0]!, c[1]!]),
+    ];
+  }
+  if (geometry.type === 'MultiLineString') {
+    return (geometry.coordinates as number[][][]).map((line) =>
+      line.map((c): LngLat => [c[0]!, c[1]!]),
+    );
+  }
+  return [];
+}
+
+/**
+ * True when a mapped public road runs through the parcel interior. Road
+ * centrelines that merely touch or follow the frontage edge stay false thanks
+ * to the interior margin, and service roads / paths are excluded entirely.
+ */
+function parcelCrossesPublicRoad(map: maplibregl.Map, parcelRing: LngLat[]): boolean {
+  try {
+    if (parcelRing.length < 3) return false;
+    const sourceId = findSourceForLayer(map, 'transportation');
+    if (!sourceId) return false;
+    const features = map.querySourceFeatures(sourceId, { sourceLayer: 'transportation' });
+    for (const feature of features) {
+      const roadClass = feature.properties?.['class'];
+      if (typeof roadClass !== 'string' || !PUBLIC_ROAD_CLASSES.has(roadClass)) continue;
+      for (const line of lineStringsFromGeometry(feature.geometry)) {
+        for (let i = 0; i < line.length - 1; i++) {
+          const a = line[i]!;
+          const b = line[i + 1]!;
+          // Exact parametric clipping: a long road segment can span the whole
+          // parcel with both endpoints and its midpoint outside the ring, so
+          // test every sub-segment midpoint between edge intersections.
+          const intersectionTs: number[] = [];
+          for (let j = 0; j < parcelRing.length; j++) {
+            const c = parcelRing[j]!;
+            const d = parcelRing[(j + 1) % parcelRing.length]!;
+            const t = segmentIntersectionT(a, b, c, d);
+            if (t !== null) intersectionTs.push(t);
+          }
+          intersectionTs.sort((left, right) => left - right);
+          const stops = [0, ...intersectionTs, 1];
+          const candidates: LngLat[] = [a, b];
+          for (let k = 0; k < stops.length - 1; k++) {
+            candidates.push(lerpLngLat(a, b, (stops[k]! + stops[k + 1]!) / 2));
+          }
+          for (const candidate of candidates) {
+            if (
+              pointInRingLngLat(candidate, parcelRing) &&
+              minDistanceToRingEdges(candidate, parcelRing) >= MIN_INTERIOR_MARGIN_DEG
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function buildFilteredContextGeoJson(
   parcelRing: LngLat[],
   hideOverlapping: boolean,
@@ -652,12 +835,12 @@ function installSw38ContextLayers(
   }
 }
 
-function findBuildingSource(map: maplibregl.Map): string | null {
+function findSourceForLayer(map: maplibregl.Map, sourceLayer: string): string | null {
   const style = map.getStyle();
   for (const layer of style.layers ?? []) {
     const candidate = layer as { source?: unknown; 'source-layer'?: unknown };
     if (
-      candidate['source-layer'] === 'building' &&
+      candidate['source-layer'] === sourceLayer &&
       typeof candidate.source === 'string'
     ) {
       return candidate.source;
@@ -667,6 +850,115 @@ function findBuildingSource(map: maplibregl.Map): string | null {
     if (source.type === 'vector') return id;
   }
   return null;
+}
+
+function findBuildingSource(map: maplibregl.Map): string | null {
+  return findSourceForLayer(map, 'building');
+}
+
+/**
+ * City-wide demolition mask: hides OSM building footprints that overlap the
+ * active parcel so a custom plot never renders inside an existing tower.
+ */
+interface CityBuildingOverlapState {
+  overlappingIds: (string | number)[];
+  siblingFeatures: Feature<Polygon>[];
+  signature: string;
+}
+
+const SIBLING_BUILDING_PROPERTIES = [
+  'render_height',
+  'height',
+  'levels',
+  'render_min_height',
+  'min_height',
+] as const;
+
+function computeCityBuildingOverlap(
+  map: maplibregl.Map,
+  parcelRing: LngLat[],
+  hideOverlapping: boolean,
+): CityBuildingOverlapState {
+  if (!hideOverlapping || parcelRing.length < 3) {
+    return { overlappingIds: [], siblingFeatures: [], signature: 'all' };
+  }
+
+  const overlappingIdSet = new Set<string | number>();
+  const siblingFeatures: Feature<Polygon>[] = [];
+  const sourceId = findBuildingSource(map);
+  if (sourceId) {
+    try {
+      const features = map.querySourceFeatures(sourceId, { sourceLayer: 'building' });
+      for (const feature of features) {
+        const id = feature.id;
+        if (typeof id !== 'number' && typeof id !== 'string') continue;
+        const geometry = feature.geometry;
+        const polygons: number[][][][] =
+          geometry.type === 'Polygon'
+            ? [geometry.coordinates]
+            : geometry.type === 'MultiPolygon'
+              ? geometry.coordinates
+              : [];
+        let overlapsFeature = false;
+        for (const polygon of polygons) {
+          const outer = polygon[0];
+          if (outer && buildingOverlapsParcel(outer, parcelRing)) {
+            overlapsFeature = true;
+            break;
+          }
+        }
+        if (!overlapsFeature) continue;
+        overlappingIdSet.add(id);
+        if (geometry.type === 'MultiPolygon') {
+          for (const polygon of polygons) {
+            const outer = polygon[0];
+            if (!outer || buildingOverlapsParcel(outer, parcelRing)) continue;
+            const properties: NonNullable<Feature<Polygon>['properties']> = {};
+            for (const key of SIBLING_BUILDING_PROPERTIES) {
+              const value = feature.properties?.[key];
+              if (value !== undefined) properties[key] = value;
+            }
+            siblingFeatures.push({
+              type: 'Feature',
+              properties,
+              geometry: { type: 'Polygon', coordinates: polygon },
+            });
+          }
+        }
+      }
+    } catch {
+      /* source not ready */
+    }
+  }
+
+  const overlappingIds = [...overlappingIdSet];
+  const signature = `${overlappingIds.map(String).sort().join('|')}#${siblingFeatures.length}`;
+  return { overlappingIds, siblingFeatures, signature };
+}
+
+function updateCityBuildingFilter(
+  map: maplibregl.Map,
+  parcelRing: LngLat[],
+  hideOverlapping: boolean,
+): string {
+  if (!map.getLayer(BUILDING_LAYER_ID)) return 'missing';
+  const state = computeCityBuildingOverlap(map, parcelRing, hideOverlapping);
+  const siblingSource = map.getSource(CITY_SIBLING_BUILDINGS_SOURCE) as
+    | maplibregl.GeoJSONSource
+    | undefined;
+  siblingSource?.setData({ type: 'FeatureCollection', features: state.siblingFeatures });
+
+  const filterExpr =
+    state.overlappingIds.length > 0
+      ? ['!', ['in', ['id'], ['literal', state.overlappingIds]]]
+      : null;
+
+  try {
+    map.setFilter(BUILDING_LAYER_ID, filterExpr as maplibregl.FilterSpecification | null);
+  } catch {
+    /* ignore on fallback style */
+  }
+  return state.signature;
 }
 
 function updateParcelData(
@@ -902,6 +1194,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     modeledSetbacks,
     onParcelChange,
     onToggleFrontageEdge,
+    onRoadOverlapChange,
   } = props;
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -915,8 +1208,8 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
   const propsRef = useRef(props);
   propsRef.current = props;
 
-  const callbacksRef = useRef({ onParcelChange, onToggleFrontageEdge });
-  callbacksRef.current = { onParcelChange, onToggleFrontageEdge };
+  const callbacksRef = useRef({ onParcelChange, onToggleFrontageEdge, onRoadOverlapChange });
+  callbacksRef.current = { onParcelChange, onToggleFrontageEdge, onRoadOverlapChange };
 
   const [envelopeVisible, setEnvelopeVisible] = useState(showEnvelope);
   const [massingVisible, setMassingVisible] = useState(showMassing);
@@ -925,6 +1218,22 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
   const [drawPointsCount, setDrawPointsCount] = useState(0);
   const buildingsVisibleRef = useRef(buildingsVisible);
   buildingsVisibleRef.current = buildingsVisible;
+  const lastCityFilterSignatureRef = useRef<string | null>(null);
+  const lastRoadOverlapRef = useRef<boolean | null>(null);
+
+  const refreshParcelDerived = useCallback(
+    (map: maplibregl.Map, parcelRingArg: LngLat[], hideOverlapping: boolean): void => {
+      lastCityFilterSignatureRef.current = updateCityBuildingFilter(
+        map,
+        parcelRingArg,
+        hideOverlapping,
+      );
+      const crosses = parcelCrossesPublicRoad(map, parcelRingArg);
+      lastRoadOverlapRef.current = crosses;
+      callbacksRef.current.onRoadOverlapChange?.(crosses);
+    },
+    [],
+  );
 
   const ring = useMemo(() => openRing(parcelRing), [parcelRing]);
   const originLng = origin?.[0] ?? center[0];
@@ -977,6 +1286,13 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         Math.abs(c.lat - DEFAULT_CENTER[1]) < 0.0029;
       const showCity = buildingsVisibleRef.current && (!map.getLayer(SW38_BUILDINGS_LAYER_ID) || !insideSw38Bundle);
       map.setLayoutProperty(BUILDING_LAYER_ID, 'visibility', showCity ? 'visible' : 'none');
+      if (map.getLayer(CITY_SIBLING_BUILDINGS_LAYER)) {
+        map.setLayoutProperty(
+          CITY_SIBLING_BUILDINGS_LAYER,
+          'visibility',
+          showCity ? 'visible' : 'none',
+        );
+      }
       if (showCity) {
         map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-opacity', 0.72);
       }
@@ -1002,6 +1318,14 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         );
       }
       syncCityBuildingLayer();
+      {
+        const activeRing = openRing(propsRef.current.parcelRing);
+        refreshParcelDerived(
+          map,
+          activeRing,
+          propsRef.current.hidePresetParcelBuildings ?? true,
+        );
+      }
       updateParcelData(
         map,
         openRing(propsRef.current.parcelRing),
@@ -1030,8 +1354,37 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       if (!styleReady) map.setStyle(FALLBACK_STYLE);
     }, 2000);
 
+    const onMoveEnd = (): void => {
+      syncCityBuildingLayer();
+      const activeRing = openRing(propsRef.current.parcelRing);
+      refreshParcelDerived(
+        map,
+        activeRing,
+        propsRef.current.hidePresetParcelBuildings ?? true,
+      );
+    };
+
+    // Tiles streaming in after a move can change both the building overlap set
+    // and the road-crossing result. Recompute on idle, but only repaint when the
+    // signature or boolean actually changed, so idle can never self-trigger.
+    const onIdle = (): void => {
+      const activeRing = openRing(propsRef.current.parcelRing);
+      const hideOverlapping = propsRef.current.hidePresetParcelBuildings ?? true;
+      const state = computeCityBuildingOverlap(map, activeRing, hideOverlapping);
+      if (state.signature !== lastCityFilterSignatureRef.current) {
+        lastCityFilterSignatureRef.current = state.signature;
+        updateCityBuildingFilter(map, activeRing, hideOverlapping);
+      }
+      const crosses = parcelCrossesPublicRoad(map, activeRing);
+      if (crosses !== lastRoadOverlapRef.current) {
+        lastRoadOverlapRef.current = crosses;
+        callbacksRef.current.onRoadOverlapChange?.(crosses);
+      }
+    };
+
     map.on('style.load', onStyleLoad);
-    map.on('moveend', syncCityBuildingLayer);
+    map.on('moveend', onMoveEnd);
+    map.on('idle', onIdle);
     map.on('error', () => {
       if (!styleReady) {
         styleReady = true;
@@ -1064,6 +1417,8 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       resizeObserver.disconnect();
       map.off('style.load', onStyleLoad);
+      map.off('moveend', onMoveEnd);
+      map.off('idle', onIdle);
       markersRef.current.forEach((marker) => marker.remove());
       markersRef.current = [];
       map.remove();
@@ -1077,6 +1432,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
     if (!map) return;
     updateParcelData(map, ring, frontageEdgeIndices ?? []);
     updateContextForParcel(map, ring, hidePresetParcelBuildings);
+    refreshParcelDerived(map, ring, hidePresetParcelBuildings);
     if (!editMode) {
       markersRef.current.forEach((marker) => marker.remove());
       markersRef.current = [];
@@ -1087,7 +1443,7 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         callbacksRef.current.onParcelChange?.(next, nextFrontage),
       frontageEdgeIndices: frontageEdgeIndices ?? [],
     });
-  }, [ring, frontageEdgeIndices, hidePresetParcelBuildings, editMode]);
+  }, [ring, frontageEdgeIndices, hidePresetParcelBuildings, editMode, refreshParcelDerived]);
 
   useEffect(() => {
     drawModeRef.current = drawMode;
@@ -1209,6 +1565,13 @@ export default function BangkokMap3D(props: BangkokMap3DProps): React.JSX.Elemen
         Math.abs(c.lat - DEFAULT_CENTER[1]) < 0.0029;
       const showCity = buildingsVisible && (!map.getLayer(SW38_BUILDINGS_LAYER_ID) || !insideSw38Bundle);
       map.setLayoutProperty(BUILDING_LAYER_ID, 'visibility', showCity ? 'visible' : 'none');
+      if (map.getLayer(CITY_SIBLING_BUILDINGS_LAYER)) {
+        map.setLayoutProperty(
+          CITY_SIBLING_BUILDINGS_LAYER,
+          'visibility',
+          showCity ? 'visible' : 'none',
+        );
+      }
       if (showCity) {
         map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-opacity', 0.72);
       }

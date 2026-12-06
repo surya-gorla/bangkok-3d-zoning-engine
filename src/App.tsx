@@ -257,6 +257,8 @@ export default function App() {
   const [frontageNotice, setFrontageNotice] = useState(false);
   /** Bumped only on preset switches so the map recenters without remounting on edits. */
   const [mapRevision, setMapRevision] = useState(0);
+  /** True when the current parcel interior crosses a mapped public road. */
+  const [crossesPublicRoad, setCrossesPublicRoad] = useState(false);
 
   const inputs = useMemo<SiteLegalInputs>(() => inputsFromSite(site), [site]);
   /** A road-dependent model is only honest once frontage and ROW width exist. */
@@ -346,6 +348,7 @@ export default function App() {
     const nextSite = siteFromPreset(preset, site.revision + 1);
     setDrawMode(false);
     setFrontageNotice(false);
+    setCrossesPublicRoad(false);
     setActiveConceptId(
       pickDefaultConcept(compileFeasibility(inputsFromSite(nextSite), nextSite.revision)),
     );
@@ -482,6 +485,11 @@ export default function App() {
           applyFullFrontStrip12m={site.applyFullFrontStrip12m}
           onApplyFullFrontStrip12mChange={handleApplyFullFrontStrip12mChange}
           geometryInvalid={snapshot.geometryDiagnostic.selfIntersecting}
+          roadOverlapWarning={
+            site.isCustomPlot && crossesPublicRoad
+              ? 'Parcel crosses a mapped public road — verify boundaries or drag vertices in Edit mode.'
+              : undefined
+          }
           inputsPending={inputsPending}
           frontageCount={site.frontage.length}
           fitAssumptions={fitAssumptions}
@@ -537,6 +545,7 @@ export default function App() {
           activeConceptStatus={inputsPending ? 'Pending' : scenarioFit}
           onParcelChange={handleParcelChange}
           onToggleFrontageEdge={handleToggleFrontageEdge}
+          onRoadOverlapChange={setCrossesPublicRoad}
         />
       </div>
     </div>
