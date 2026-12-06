@@ -740,3 +740,14 @@ describe('hostile-review engine regressions', () => {
     }
   });
 });
+
+describe('assumed zone honesty', () => {
+  it('marks R-USE-01 INDETERMINATE while the scenario stays SATISFIED when the zone is assumed', () => {
+    const snapshot = compileFeasibility(baseInputs({ zoneVerified: false }), 8);
+    const play = snapshot.concepts.playA;
+    const use = rule(play.rules, 'R-USE-01');
+    expect(use.verdict).toBe('INDETERMINATE');
+    expect(use.evidenceStatus).toBe('INDETERMINATE');
+    expect(play.scenarioVerdict).toBe('SATISFIED');
+  });
+});

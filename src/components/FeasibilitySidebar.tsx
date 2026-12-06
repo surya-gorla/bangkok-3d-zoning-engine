@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Building2,
   ChevronDown,
@@ -445,6 +445,9 @@ export function FeasibilitySidebar(props: SidebarProps) {
   const [siteOpen, setSiteOpen] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.matchMedia('(min-width: 768px)').matches,
   );
+  useEffect(() => {
+    if (inputsPending) setSiteOpen(true);
+  }, [inputsPending]);
   const { ledger } = summary;
   const ledgerSuppressed = geometryInvalid || inputsPending;
   const activeConcept = concepts.find((concept) => concept.id === activeConceptId);
@@ -561,6 +564,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
           <div className="divide-y divide-black/[0.055]">
             {concepts.map((concept) => {
               const active = concept.id === activeConceptId;
+              const yieldSuppressed = inputsPending || geometryInvalid;
               return (
                 <button
                   key={concept.id}
@@ -578,10 +582,12 @@ export function FeasibilitySidebar(props: SidebarProps) {
                     {conceptDisplayName(concept)}
                   </span>
                   <span className="truncate text-right text-[10px] tabular-nums text-[#3f3f3f]">
-                    {concept.floorCount} · {oneDecimalFormat.format(concept.heightM)} m
+                    {yieldSuppressed
+                      ? '—'
+                      : `${concept.floorCount} · ${oneDecimalFormat.format(concept.heightM)} m`}
                   </span>
                   <span className="truncate text-right text-[10px] tabular-nums text-[#3f3f3f]">
-                    {numberFormat.format(concept.gfaSqm)}
+                    {yieldSuppressed ? '—' : numberFormat.format(concept.gfaSqm)}
                   </span>
                   <span className="flex justify-end">
                     <FitBadge fit={concept.scenarioFit} />
@@ -675,7 +681,7 @@ export function FeasibilitySidebar(props: SidebarProps) {
           onToggle={() => setSiteOpen((value) => !value)}
           trailing={
             <span className="rounded border border-[#dddddd] bg-white px-1.5 py-0.5 text-[9px] font-medium text-[#6a6a6a]">
-              {oneDecimalFormat.format(roadWidthM)} m
+              {roadWidthUnset ? 'Not set' : `${oneDecimalFormat.format(roadWidthM)} m`}
             </span>
           }
         >
@@ -745,10 +751,12 @@ export function FeasibilitySidebar(props: SidebarProps) {
                 </label>
                 <span className="flex items-center gap-1.5">
                   <span className="text-[12px] font-semibold tabular-nums text-[#222222]">
-                    {oneDecimalFormat.format(roadWidthM)} m
+                    {roadWidthUnset ? 'Not set' : `${oneDecimalFormat.format(roadWidthM)} m`}
                   </span>
-                  <span className="rounded border border-amber-200 bg-amber-50 px-1 py-px text-[8px] font-semibold uppercase tracking-wide text-amber-700">
-                    Assumed
+                  <span
+                    className={`rounded border px-1 py-px text-[8px] font-semibold uppercase tracking-wide ${roadWidthUnset ? 'border-[#dddddd] bg-white text-[#6a6a6a]' : 'border-amber-200 bg-amber-50 text-amber-700'}`}
+                  >
+                    {roadWidthUnset ? 'Unset' : 'Assumed'}
                   </span>
                 </span>
               </div>
@@ -765,7 +773,11 @@ export function FeasibilitySidebar(props: SidebarProps) {
                 aria-valuemin={4}
                 aria-valuemax={30}
                 aria-valuenow={roadWidthM}
-                aria-valuetext={`${oneDecimalFormat.format(roadWidthM)} metres`}
+                aria-valuetext={
+                  roadWidthUnset
+                    ? 'Not set'
+                    : `${oneDecimalFormat.format(roadWidthM)} metres`
+                }
               />
               <div className="mt-1 flex flex-wrap gap-1">
                 {ROAD_WIDTH_THRESHOLDS.map((threshold) => {

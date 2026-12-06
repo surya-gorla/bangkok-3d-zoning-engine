@@ -84,6 +84,7 @@ function inputsFromSite(site: SiteState): SiteLegalInputs {
     applyFullFrontStrip12m: site.applyFullFrontStrip12m,
     buildingType: site.buildingType,
     zoneCode: 'ย.9',
+    zoneVerified: !site.isCustomPlot,
   };
 }
 
@@ -459,7 +460,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen w-screen flex-col bg-[#f0f2f5] lg:h-screen lg:flex-row lg:overflow-hidden">
+    <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-[#f0f2f5] lg:h-screen lg:flex-row lg:overflow-hidden">
       <div className="order-2 w-full bg-[#f0f2f5] lg:order-1 lg:h-full lg:w-[396px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-[#dddddd]">
         <FeasibilitySidebar
           presets={presetOptions}

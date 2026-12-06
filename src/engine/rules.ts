@@ -63,6 +63,8 @@ export interface SiteLegalInputs {
   applyFullFrontStrip12m: boolean;
   buildingType: BuildingType;
   zoneCode: 'ย.9';
+  /** False → the parcel zone is assumed, not verified against BMA GIS. Defaults to true. */
+  zoneVerified?: boolean;
   /**
    * True only for the concrete geometry scenario pass, where stated assumptions
    * are treated as facts. It never upgrades the legal-evidence pass.
@@ -85,7 +87,7 @@ export interface RuleEvaluation {
   actualValueText: string;
   requiredValueText: string;
   explanation: string;
-  evidenceStatus: 'VERIFIED' | 'PARTIAL' | 'ASSUMPTION';
+  evidenceStatus: 'VERIFIED' | 'PARTIAL' | 'ASSUMPTION' | 'INDETERMINATE';
 }
 
 /** Measured/derived values the rule evaluators compare against. */
@@ -355,12 +357,20 @@ export function evaluateConceptRules(
       englishGloss:
         'Collective residential use is not on the ย.9 prohibited-use list and has no cl.16 area cap.',
       comparatorText: 'Use is permitted (no numeric cap)',
-      verdict: 'SATISFIED',
-      actualValueText: `${BUILDING_TYPE_PARAMS[inputs.buildingType].label} in ${inputs.zoneCode}`,
+      verdict:
+        inputs.zoneVerified === false && !inputs.scenarioMode
+          ? 'INDETERMINATE'
+          : 'SATISFIED',
+      actualValueText:
+        inputs.zoneVerified === false
+          ? `${BUILDING_TYPE_PARAMS[inputs.buildingType].label} in ${inputs.zoneCode} (assumed)`
+          : `${BUILDING_TYPE_PARAMS[inputs.buildingType].label} in ${inputs.zoneCode}`,
       requiredValueText: 'Permitted residential use',
       explanation:
-        'ย.9 permits high-density residential use. The 4th Revision draft is excluded; the active plan is B.E. 2556.',
-      evidenceStatus: 'VERIFIED',
+        inputs.zoneVerified === false
+          ? 'Parcel zone is assumed ย.9 (not verified against BMA GIS). Under B.E. 2556 cl.16, collective residential use is permitted if the parcel lies in ย.9; 4th Revision draft is excluded.'
+          : 'ย.9 permits high-density residential use. The 4th Revision draft is excluded; the active plan is B.E. 2556.',
+      evidenceStatus: inputs.zoneVerified === false ? 'INDETERMINATE' : 'VERIFIED',
     }),
   );
 
